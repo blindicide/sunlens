@@ -16,7 +16,7 @@ function Invoke-Process($Exe, $Options, $Allowed = @(0)) {
 }
 
 $uninstaller = Join-Path $target 'uninstall.exe'
-$app = Join-Path $target 'app/sunlens.exe'
+$app = Join-Path $target 'app\sunlens.exe'
 $core = Join-Path $target 'app/cores/sing-box'
 try {
     try {
@@ -28,6 +28,26 @@ try {
     }
     foreach ($file in @($app, (Join-Path $core 'sing-box.exe'), (Join-Path $core 'wintun.dll'))) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
+    }
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class SunlensShellIcons {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);
+}
+'@
+    $iconCount = [SunlensShellIcons]::ExtractIconEx($app, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0)
+    if ($iconCount -lt 1 -or $iconCount -eq [uint32]::MaxValue) {
+        throw 'The installed executable has no extractable Windows icon'
+    }
+    $programs = [Environment]::GetFolderPath('CommonPrograms')
+    $link = Join-Path $programs 'SUNLENS.lnk'
+    if (-not (Test-Path -LiteralPath $link -PathType Leaf)) { throw 'Missing Start Menu shortcut' }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    $expectedIcon = '^' + [regex]::Escape($app) + '\s*,\s*0$'
+    if ($shortcut.TargetPath -ne $app -or $shortcut.IconLocation -notmatch $expectedIcon) {
+        throw 'The Start Menu shortcut does not use the installed app icon'
     }
     foreach ($protocol in @('http', 'socks5')) {
         $config = Join-Path $env:RUNNER_TEMP "sunlens-$protocol.json"

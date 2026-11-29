@@ -12,6 +12,13 @@ ApplicationWindow {
     visible: true
     title: "SUNLENS " + appVersion + " · 5КР001-1"
     color: palette.window
+    readonly property bool decorationsReady: logo.status === Image.Ready && wallpaper.status === Image.Ready
+
+    background: Image {
+        id: wallpaper
+        source: "qrc:/qt/qml/Sunlens/assets/pattern.svg"
+        fillMode: Image.Tile
+    }
 
     FileDialog {
         id: saveTun
@@ -23,15 +30,18 @@ ApplicationWindow {
                                                proxyHost.text, Number(proxyPort.text))
     }
 
-    RowLayout {
+    Item {
         anchors.fill: parent
         anchors.margins: 24
-        spacing: 28
 
         ColumnLayout {
-            Layout.preferredWidth: 190
-            Layout.fillHeight: true
+            id: sidebar
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 190
             Image {
+                id: logo
                 source: "qrc:/qt/qml/Sunlens/assets/logo.svg"
                 sourceSize: Qt.size(112, 112)
                 Layout.preferredWidth: 112
@@ -51,13 +61,23 @@ ApplicationWindow {
         }
 
         ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumWidth: 0
-            Layout.preferredWidth: 0
+            objectName: "connectionPanel"
+            anchors.left: sidebar.right
+            anchors.leftMargin: 28
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
             spacing: 16
-            Label { text: "Ваше подключение"; font.pixelSize: 30; font.bold: true }
             Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Ваше подключение"
+                font.pixelSize: 30
+                font.bold: true
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
                 text: "SUNLENS не управляет системным подключением"
                 font.pixelSize: 16
                 Accessible.role: Accessible.StaticText
@@ -76,6 +96,7 @@ ApplicationWindow {
             }
             TabBar {
                 id: tabs
+                objectName: "connectionTabs"
                 Layout.fillWidth: true
                 TabButton { text: "Прокси" }
                 TabButton { text: "Диагностика" }
@@ -112,6 +133,7 @@ ApplicationWindow {
                             }
                             TextField {
                                 id: proxyHost
+                                objectName: "proxyHost"
                                 Layout.fillWidth: true
                                 placeholderText: "Адрес прокси"
                                 Accessible.name: placeholderText
@@ -119,6 +141,7 @@ ApplicationWindow {
                             }
                             TextField {
                                 id: proxyPort
+                                objectName: "proxyPort"
                                 Layout.preferredWidth: 82
                                 placeholderText: "Порт"
                                 Accessible.name: placeholderText
@@ -149,6 +172,7 @@ ApplicationWindow {
                             enabled: !proxyController.busy && proxyHost.text.trim().length > 0
                                      && proxyPort.acceptableInput
                             Button {
+                                objectName: "testProxyButton"
                                 text: "Проверить прокси"
                                 onClicked: proxyController.test(proxyType.currentValue, proxyHost.text,
                                                                 Number(proxyPort.text), proxyUsername.text,

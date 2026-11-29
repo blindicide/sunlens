@@ -6,8 +6,9 @@ cmake --build --preset dev
 ctest --preset dev
 ```
 
-`app-version` проверяет runtime-версию, `gui-smoke` — загрузку QML в offscreen
-без изменения сети. Это не E2E-проверки VPN.
+`app-version` проверяет runtime-версию. `gui-smoke` проверяет загрузку QML,
+логотип, фон и видимость элементов прокси при стандартном и минимальном размере
+окна без изменения сети. Это не E2E-проверки VPN.
 
 `proxy-settings-and-probe` проверяет JSON и отправку HTTP CONNECT и SOCKS5
 локальным заглушкам без доступа к интернету. Windows CI дополнительно запускает

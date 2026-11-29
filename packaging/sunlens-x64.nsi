@@ -9,6 +9,8 @@ OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\Sunlens"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
+Icon "${__FILEDIR__}\..\assets\sunlens.ico"
+UninstallIcon "${__FILEDIR__}\..\assets\sunlens.ico"
 
 Page instfiles
 UninstPage uninstConfirm
@@ -60,9 +62,10 @@ Section "SUNLENS"
     IfErrors setupFailed
     SetOutPath "$INSTDIR\app"
     WriteUninstaller "$INSTDIR\uninstall.exe"
-    CreateShortCut "$SMPROGRAMS\SUNLENS.lnk" "$INSTDIR\app\sunlens.exe"
+    CreateShortCut "$SMPROGRAMS\SUNLENS.lnk" "$INSTDIR\app\sunlens.exe" "" "$INSTDIR\app\sunlens.exe" 0
     WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "SUNLENS"
     WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${SUNLENS_VERSION}"
+    WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\app\sunlens.exe",0'
     WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
     WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1

@@ -30,13 +30,20 @@ qt_add_qml_module(sunlens
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
     QML_FILES qml/Main.qml
-    RESOURCES assets/logo.svg assets/pattern.svg
+    RESOURCES assets/logo.svg assets/pattern.svg assets/sunlens.png
 )
+if(WIN32)
+    enable_language(RC)
+    configure_file(assets/sunlens.rc.in generated/sunlens.rc @ONLY)
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/generated/sunlens.rc" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/sunlens.ico")
+    target_sources(sunlens PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/sunlens.rc")
+endif()
 if(MSVC)
-    target_compile_options(sunlens PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(sunlens PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8>")
     target_compile_options(sunlens_proxy PRIVATE /W4 /permissive- /utf-8)
 else()
-    target_compile_options(sunlens PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(sunlens PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic>")
     target_compile_options(sunlens_proxy PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
