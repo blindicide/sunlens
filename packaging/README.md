@@ -14,7 +14,7 @@ ctest --test-dir build/deb --output-on-failure
 bash packaging/build-deb.sh build/deb out
 ```
 
-На отдельной машине установите его через `sudo apt install ./out/sunlens_0.1.1_amd64.deb`.
+На отдельной машине установите его через `sudo apt install ./out/sunlens_0.1.2_amd64.deb`.
 Проверьте `sunlens --version`, запуск GUI и `sudo apt remove sunlens`.
 
 **Windows x64.** Сначала соберите `sunlens.exe` по [инструкции сборки](../docs/build.md).

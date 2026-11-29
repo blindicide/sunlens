@@ -18,10 +18,10 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: |
-          test "$(cat cmake/VERSION)" = 0.1.1
+          test "$(cat cmake/VERSION)" = 0.1.2
           case "$REF" in
-            refs/heads/feat/proxy-preview|refs/tags/v0.1.1) ;;
-            *) echo 'Only the approved 0.1.1 preview is enabled.' >&2; exit 1 ;;
+            refs/heads/feat/proxy-preview|refs/tags/v0.1.2) ;;
+            *) echo 'Only the approved 0.1.2 preview is enabled.' >&2; exit 1 ;;
           esac
           grep -Fxq 'Copyright (c) 2026 blindicide. All rights reserved.' LICENSE
           python3 tools/check-repository.py
@@ -52,8 +52,8 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
         run: |
-          sudo apt-get install -y ./out/sunlens_0.1.1_amd64.deb
-          test "$(/usr/bin/sunlens --version)" = 'SUNLENS 0.1.1'
+          sudo apt-get install -y ./out/sunlens_0.1.2_amd64.deb
+          test "$(/usr/bin/sunlens --version)" = 'SUNLENS 0.1.2'
           timeout 20s /usr/bin/sunlens --smoke-test
           sudo apt-get remove -y sunlens
           test ! -e /usr/bin/sunlens
@@ -61,7 +61,7 @@ jobs:
         if: github.ref_type == 'tag'
         with:
           name: sunlens-deb
-          path: out/sunlens_0.1.1_amd64.deb
+          path: out/sunlens_0.1.2_amd64.deb
           if-no-files-found: error
           compression-level: 0
 
@@ -88,17 +88,17 @@ jobs:
         run: ./packaging/build-windows.ps1 -App build/win/Release/sunlens.exe -Stage build/windows-x64-preview -OutputDir out
       - name: Install, smoke test, and remove the installer
         shell: pwsh
-        run: ./packaging/test-windows.ps1 -Installer out/sunlens-0.1.1-windows-x64.exe -Fixture build/win/Release/proxy_tests.exe
+        run: ./packaging/test-windows.ps1 -Installer out/sunlens-0.1.2-windows-x64.exe -Fixture build/win/Release/proxy_tests.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.ref_type == 'tag'
         with:
           name: sunlens-exe
-          path: out/sunlens-0.1.1-windows-x64.exe
+          path: out/sunlens-0.1.2-windows-x64.exe
           if-no-files-found: error
           compression-level: 0
 
   publish:
-    if: github.ref == 'refs/tags/v0.1.1'
+    if: github.ref == 'refs/tags/v0.1.2'
     needs: [debian, windows]
     runs-on: ubuntu-24.04
     permissions:
