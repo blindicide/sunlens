@@ -20,7 +20,7 @@ $qtVersion = & $qtDeploy --version
 if ($LASTEXITCODE -ne 0 -or ($qtVersion -join ' ') -notmatch '\b6\.8\.3\b') {
     throw 'The installer notices and source URL require Qt 6.8.3.'
 }
-& cmake "-DAPP=$App" "-DWINDEPLOYQT=$qtDeploy" "-DSTAGE=$stagePath" -DQT_ONLY=ON `
+& cmake "-DAPP=$App" "-DWINDEPLOYQT=$qtDeploy" "-DSTAGE=$stagePath" `
     -P (Join-Path $repo 'cmake/stage-windows-x64.cmake')
 if ($LASTEXITCODE -ne 0) { throw 'Qt deployment failed' }
 

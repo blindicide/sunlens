@@ -18,6 +18,8 @@ function Invoke-Process($Exe, $Options, $Allowed = @(0)) {
 $uninstaller = Join-Path $target 'uninstall.exe'
 $app = Join-Path $target 'app\sunlens.exe'
 $core = Join-Path $target 'app/cores/sing-box'
+$blockRule = New-NetFirewallRule -DisplayName 'SUNLENS offline setup smoke test' `
+    -Direction Outbound -Program $installerPath -Action Block
 try {
     try {
         Invoke-Process $installerPath '/S' @(0, 3010)
@@ -26,7 +28,8 @@ try {
         if (Test-Path -LiteralPath $setupLog) { Write-Host (Get-Content -Raw -LiteralPath $setupLog) }
         throw
     }
-    foreach ($file in @($app, (Join-Path $core 'sing-box.exe'), (Join-Path $core 'wintun.dll'))) {
+    $files = @('sing-box.exe', 'libcronet.dll', 'wintun.dll', 'LICENSE', 'Wintun-LICENSE.txt')
+    foreach ($file in @($app) + @($files | ForEach-Object { Join-Path $core $_ })) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing installed file: $file" }
     }
     Add-Type @'
@@ -63,6 +66,7 @@ public static class SunlensShellIcons {
     $env:QT_QUICK_BACKEND = 'software'
     Invoke-Process $app '--smoke-test'
 } finally {
+    $blockRule | Remove-NetFirewallRule
     if (Test-Path -LiteralPath $uninstaller) { Invoke-Process $uninstaller '/S' }
 }
 if (Test-Path -LiteralPath $app) { throw 'The uninstall left the application executable behind' }

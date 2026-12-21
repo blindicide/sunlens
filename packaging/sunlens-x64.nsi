@@ -9,8 +9,8 @@ OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\Sunlens"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
-Icon "${__FILEDIR__}\..\assets\sunlens.ico"
-UninstallIcon "${__FILEDIR__}\..\assets\sunlens.ico"
+Icon "${__FILEDIR__}/../assets/sunlens.ico"
+UninstallIcon "${__FILEDIR__}/../assets/sunlens.ico"
 
 Page instfiles
 UninstPage uninstConfirm
@@ -30,7 +30,6 @@ Section "SUNLENS"
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=vc_redist.x64.exe "${VCREDIST}"
-    File "${__FILEDIR__}\install-core.ps1"
     StrCpy $1 "Could not start the Microsoft Visual C++ Redistributable."
     ClearErrors
     ExecWait '"$PLUGINSDIR\vc_redist.x64.exe" /install /quiet /norestart' $0
@@ -44,23 +43,11 @@ Section "SUNLENS"
         Goto setupFailed
     ${EndIf}
 
-    DetailPrint "Downloading and verifying sing-box and Wintun (internet required)"
-    nsExec::ExecToStack /TIMEOUT=300000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\install-core.ps1" -Destination "$PLUGINSDIR\core"'
-    Pop $0
-    Pop $1
-    ${If} $0 != "0"
-        StrCpy $1 "Could not download verified networking components ($0): $1"
-        Goto setupFailed
-    ${EndIf}
-
     SetOutPath "$INSTDIR\app"
-    File /r /x cores "${STAGE}\*"
-    SetOutPath "$INSTDIR\app\cores\sing-box"
-    StrCpy $1 "Could not install the downloaded networking components."
+    StrCpy $1 "Could not extract the application and its bundled components."
     ClearErrors
-    CopyFiles /SILENT "$PLUGINSDIR\core\*.*" "$OUTDIR"
+    File /r "${STAGE}/*"
     IfErrors setupFailed
-    SetOutPath "$INSTDIR\app"
     WriteUninstaller "$INSTDIR\uninstall.exe"
     CreateShortCut "$SMPROGRAMS\SUNLENS.lnk" "$INSTDIR\app\sunlens.exe" "" "$INSTDIR\app\sunlens.exe" 0
     WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "SUNLENS"
