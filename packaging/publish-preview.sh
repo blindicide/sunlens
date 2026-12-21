@@ -3,7 +3,7 @@ set -euo pipefail
 
 version=$(<cmake/VERSION)
 tag="v$version"
-[[ $tag == v0.1.5 && ${GITHUB_REF:-} == "refs/tags/$tag" ]]
+[[ $tag == v0.1.6 && ${GITHUB_REF:-} == "refs/tags/$tag" ]]
 notes=$(mktemp)
 trap 'rm -f -- "$notes"' EXIT
 python3 - "$version" > "$notes" <<'PY'
@@ -34,7 +34,7 @@ gh release create "$tag" --verify-tag --draft --prerelease --title "SUNLENS $tag
     --notes-file "$notes" "out/$deb" "out/$exe"
 
 release_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-    --jq '.[] | select(.tag_name == "v0.1.5" and .draft) | .id')
+    --jq '.[] | select(.tag_name == "v0.1.6" and .draft) | .id')
 [[ $release_id =~ ^[0-9]+$ ]]
 gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" > "$notes"
 python3 - "$notes" "$deb" "$exe" <<'PY'
