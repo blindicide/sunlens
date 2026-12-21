@@ -3,7 +3,7 @@ set -euo pipefail
 
 version=$(<cmake/VERSION)
 tag="v$version"
-[[ $tag == v0.1.6 && ${GITHUB_REF:-} == "refs/tags/$tag" ]]
+[[ $tag == v0.1.7 && ${GITHUB_REF:-} == "refs/tags/$tag" ]]
 notes=$(mktemp)
 trap 'rm -f -- "$notes"' EXIT
 python3 - "$version" > "$notes" <<'PY'
@@ -24,7 +24,7 @@ deb="sunlens_${version}_amd64.deb"
 exe="sunlens-${version}-windows-x64.exe"
 [[ -s out/$deb && -s out/$exe ]]
 printf '\nQt source: https://download.qt.io/archive/qt/6.8/6.8.3/single/qt-everywhere-src-6.8.3.tar.xz\n' >> "$notes"
-printf 'Bundled Windows networking components — source and build scripts:\n' >> "$notes"
+printf 'Bundled networking components — source and build scripts:\n' >> "$notes"
 printf -- '- sing-box 1.14.5: https://github.com/SagerNet/sing-box/tree/v1.14.5\n- cronet-go: https://github.com/SagerNet/cronet-go/tree/ccefd17767e7b91299e0d54a6b1bb0468cf9173f\n- NaïveProxy / Chromium: https://github.com/SagerNet/naiveproxy/tree/467414d80e1158e1a98dbd8b5b315ea860ec30f8\n- Wintun 0.14.1: https://git.zx2c4.com/wintun/tag/?h=0.14.1\n' >> "$notes"
 printf '\nSHA-256:\n\n```text\n' >> "$notes"
 (cd out && sha256sum "$deb" "$exe") >> "$notes"
@@ -34,7 +34,7 @@ gh release create "$tag" --verify-tag --draft --prerelease --title "SUNLENS $tag
     --notes-file "$notes" "out/$deb" "out/$exe"
 
 release_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-    --jq '.[] | select(.tag_name == "v0.1.6" and .draft) | .id')
+    --jq '.[] | select(.tag_name == "v0.1.7" and .draft) | .id')
 [[ $release_id =~ ^[0-9]+$ ]]
 gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" > "$notes"
 python3 - "$notes" "$deb" "$exe" <<'PY'

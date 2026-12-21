@@ -64,6 +64,7 @@ public static class SunlensShellIcons {
     Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH, Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
     $env:QT_QPA_PLATFORM = 'windows'
     $env:QT_QUICK_BACKEND = 'software'
+    Invoke-Process $app '--check-core'
     Invoke-Process $app '--smoke-test'
 } finally {
     $blockRule | Remove-NetFirewallRule

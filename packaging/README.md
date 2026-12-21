@@ -14,8 +14,10 @@ ctest --test-dir build/deb --output-on-failure
 bash packaging/build-deb.sh build/deb out
 ```
 
-На отдельной машине установите его через `sudo apt install ./out/sunlens_0.1.6_amd64.deb`.
-Проверьте `sunlens --version`, запуск GUI и `sudo apt remove sunlens`.
+Сценарий сборки скачивает архив sing-box с проверкой SHA-256 и включает ядро,
+libcronet и лицензию в пакет. На отдельной машине установите его через
+`sudo apt install ./out/sunlens_0.1.7_amd64.deb`. Проверьте `sunlens --version`,
+`sunlens --check-core`, запуск GUI и `sudo apt remove sunlens`.
 
 **Windows x64.** Сначала соберите `sunlens.exe` по [инструкции сборки](../docs/build.md).
 Требуются Qt 6.8.3, NSIS 3 и официальный Microsoft Visual C++ x64 Redistributable
