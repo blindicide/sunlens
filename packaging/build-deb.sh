@@ -21,6 +21,7 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cmake --install "$1" --config Release --prefix "$stage/usr" --strip
+cmake -DSTAGE="$stage" -P "$source_dir/cmake/stage-linux-amd64-core.cmake"
 mkdir -p "$stage/DEBIAN" "$stage/usr/share/doc/sunlens"
 cp "$source_dir/LICENSE" "$stage/usr/share/doc/sunlens/copyright"
 find "$stage" -type d -exec chmod 0755 {} +
@@ -34,9 +35,9 @@ Architecture: amd64
 Maintainer: Sunlens <216763350+blindicide@users.noreply.github.com>
 Homepage: https://github.com/blindicide/sunlens
 Depends: ca-certificates, libc6 (>= 2.38), libgcc-s1, libstdc++6 (>= 13.1), libqt6core6t64 (>= 6.4), libqt6gui6t64, libqt6network6t64, libqt6qml6, libqt6quick6, libqt6quickcontrols2-6, libqt6svg6, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-dialogs, qml6-module-qtquick-layouts, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-models, qml6-module-qtqml-workerscript
-Description: Sunlens desktop proxy preview
- Tests HTTP CONNECT and SOCKS5 proxies and exports configuration for manual
- Windows TUN testing. Does not change Linux system routing.
+Description: SUNLENS desktop VPN preview
+ Supports system-wide TUN, Double Proxy and HTTP CONNECT/SOCKS5 proxy checks.
+ Includes the sing-box networking core; TUN requires administrator privileges.
 EOF
 
 dpkg-deb --root-owner-group --threads-max=1 -Zxz -z3 --build "$stage" "$output"
