@@ -99,6 +99,7 @@ ApplicationWindow {
                 objectName: "connectionTabs"
                 Layout.fillWidth: true
                 TabButton { text: "Прокси" }
+                TabButton { text: "Двойной прокси" }
                 TabButton { text: "Диагностика" }
             }
             StackLayout {
@@ -195,6 +196,117 @@ ApplicationWindow {
                     }
                 }
                 ScrollView {
+                    id: doubleProxyView
+                    objectName: "doubleProxyView"
+                    clip: true
+                    contentWidth: availableWidth
+                    contentHeight: doubleProxyForm.implicitHeight
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ColumnLayout {
+                        id: doubleProxyForm
+                        width: doubleProxyView.availableWidth
+                        spacing: 8
+                        readonly property bool editable: !doubleProxyController.busy && !doubleProxyController.running
+                        TextField {
+                            id: subscriptionLink
+                            objectName: "subscriptionLink"
+                            Layout.fillWidth: true
+                            enabled: doubleProxyForm.editable
+                            placeholderText: "HTTPS-ссылка на подписку"
+                            Accessible.name: placeholderText
+                            inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+                            echoMode: TextInput.PasswordEchoOnEdit
+                            onTextEdited: doubleProxyController.clearSubscription()
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            enabled: doubleProxyForm.editable
+                            TextField {
+                                id: upstreamHost
+                                Layout.fillWidth: true
+                                placeholderText: "Адрес HTTP-прокси"
+                                Accessible.name: placeholderText
+                                maximumLength: 253
+                                onTextEdited: doubleProxyController.clearSubscription()
+                            }
+                            ProxyPortField {
+                                id: upstreamPort
+                                placeholderText: "Порт"
+                                onTextEdited: doubleProxyController.clearSubscription()
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            enabled: doubleProxyForm.editable
+                            TextField {
+                                id: upstreamUser
+                                Layout.fillWidth: true
+                                placeholderText: "Имя пользователя"
+                                Accessible.name: placeholderText
+                                inputMethodHints: Qt.ImhNoPredictiveText
+                                onTextEdited: doubleProxyController.clearSubscription()
+                            }
+                            TextField {
+                                id: upstreamPassword
+                                Layout.fillWidth: true
+                                placeholderText: "Пароль"
+                                Accessible.name: placeholderText
+                                echoMode: TextInput.Password
+                                onTextEdited: doubleProxyController.clearSubscription()
+                            }
+                        }
+                        Button {
+                            text: "Загрузить подписку"
+                            enabled: doubleProxyForm.editable && subscriptionLink.text.trim().length > 0
+                                     && upstreamHost.text.trim().length > 0 && upstreamPort.acceptableInput
+                            onClicked: doubleProxyController.load(subscriptionLink.text, upstreamHost.text,
+                                                                   Number(upstreamPort.text), upstreamUser.text,
+                                                                   upstreamPassword.text)
+                        }
+                        ComboBox {
+                            id: subscriptionNode
+                            Layout.fillWidth: true
+                            enabled: doubleProxyForm.editable && count > 0
+                            model: doubleProxyController.nodes
+                            displayText: count > 0 ? currentText : "Узел подписки"
+                            Accessible.name: "Узел подписки"
+                        }
+                        RowLayout {
+                            Label { text: "Локальный порт" }
+                        ProxyPortField {
+                            id: localProxyPort
+                            objectName: "localProxyPort"
+                                text: "1081"
+                                enabled: doubleProxyForm.editable
+                                placeholderText: "Локальный порт"
+                            }
+                            Button {
+                                text: doubleProxyController.running ? "Остановить" : "Запустить"
+                                enabled: doubleProxyController.running || (doubleProxyForm.editable
+                                         && subscriptionNode.currentIndex >= 0 && localProxyPort.acceptableInput)
+                                onClicked: {
+                                    if (doubleProxyController.running)
+                                        doubleProxyController.stop()
+                                    else
+                                        doubleProxyController.start(subscriptionNode.currentIndex, Number(localProxyPort.text))
+                                }
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: "Для Proxifier: SOCKS5, 127.0.0.1:" + localProxyPort.text
+                                  + ". Включите разрешение имён через прокси."
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: doubleProxyController.status
+                            Accessible.role: Accessible.StaticText
+                        }
+                    }
+                }
+                ScrollView {
                     clip: true
                     TextArea {
                         readOnly: true
@@ -209,5 +321,13 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    component ProxyPortField: TextField {
+        Layout.preferredWidth: 100
+        Accessible.name: placeholderText
+        maximumLength: 5
+        inputMethodHints: Qt.ImhDigitsOnly
+        validator: IntValidator { bottom: 1; top: 65535 }
     }
 }

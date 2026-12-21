@@ -1,3 +1,4 @@
+#include "double_proxy.hpp"
 #include "proxy.hpp"
 #include "sunlens/version.hpp"
 
@@ -13,15 +14,17 @@
 
 namespace {
 
-bool checkWindow(const QQuickWindow& window) {
+bool checkWindow(const QQuickWindow& window, bool doubleProxy = false) {
     const auto* panel = window.findChild<QQuickItem*>(QStringLiteral("connectionPanel"));
     if (!panel || panel->width() < window.width() / 2.0) {
         qWarning("The connection panel lost its share of the window.");
         return false;
     }
     const QRectF viewport(QPointF(), QSizeF(window.size()));
-    for (const auto* name :
-         {"connectionPanel", "connectionTabs", "proxyHost", "proxyPort", "testProxyButton"}) {
+    QList<const char*> controls{"connectionPanel", "connectionTabs"};
+    controls += doubleProxy ? QList<const char*>{"doubleProxyView", "subscriptionLink"}
+                            : QList<const char*>{"proxyHost", "proxyPort", "testProxyButton"};
+    for (const auto* name : controls) {
         const auto* item = window.findChild<QQuickItem*>(QString::fromLatin1(name));
         if (!item || !item->isVisible() || item->boundingRect().isEmpty() ||
             !viewport.contains(item->mapRectToScene(item->boundingRect()))) {
@@ -53,9 +56,11 @@ int main(int argc, char* argv[]) {
     parser.process(app);
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
     sunlens::ProxyController proxy;
+    sunlens::DoubleProxyController doubleProxy;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appVersion"), sunlens::Version);
     engine.rootContext()->setContextProperty(QStringLiteral("proxyController"), &proxy);
+    engine.rootContext()->setContextProperty(QStringLiteral("doubleProxyController"), &doubleProxy);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Sunlens/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -70,8 +75,18 @@ int main(int argc, char* argv[]) {
             }
             window->resize(window->minimumSize());
             QTimer::singleShot(250, window, [window] {
-                QCoreApplication::exit(
-                    window->size() == window->minimumSize() && checkWindow(*window) ? 0 : 1);
+                auto* tabs = window->findChild<QQuickItem*>(QStringLiteral("connectionTabs"));
+                if (!tabs || window->size() != window->minimumSize() || !checkWindow(*window)) {
+                    QCoreApplication::exit(1);
+                    return;
+                }
+                tabs->setProperty("currentIndex", 1);
+                QTimer::singleShot(100, window, [window] {
+                    const auto* port = window->findChild<QQuickItem*>(QStringLiteral("localProxyPort"));
+                    const bool correctPort =
+                        port && port->property("text").toString() == QStringLiteral("1081");
+                    QCoreApplication::exit(checkWindow(*window, true) && correctPort ? 0 : 1);
+                });
             });
         });
     }

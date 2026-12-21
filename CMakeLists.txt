@@ -18,7 +18,10 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Network S
 qt_standard_project_setup()
 configure_file(cmake/version.hpp.in generated/sunlens/version.hpp @ONLY)
 
-add_library(sunlens_proxy STATIC src/app/proxy.cpp src/app/proxy.hpp)
+add_library(sunlens_proxy STATIC
+    src/app/proxy.cpp src/app/proxy.hpp
+    src/app/double_proxy.cpp src/app/double_proxy.hpp
+    src/app/subscription.cpp src/app/subscription.hpp)
 target_include_directories(sunlens_proxy PUBLIC src/app)
 target_link_libraries(sunlens_proxy PUBLIC Qt6::Network)
 
@@ -59,6 +62,10 @@ if(BUILD_TESTING)
     target_link_libraries(proxy_tests PRIVATE sunlens_proxy)
     add_test(NAME proxy-settings-and-probe COMMAND proxy_tests)
     set_tests_properties(proxy-settings-and-probe PROPERTIES TIMEOUT 12)
+    add_executable(double_proxy_tests tests/double_proxy_tests.cpp)
+    target_link_libraries(double_proxy_tests PRIVATE sunlens_proxy)
+    add_test(NAME double-proxy-subscription COMMAND double_proxy_tests)
+    set_tests_properties(double-proxy-subscription PROPERTIES TIMEOUT 8)
     add_test(NAME app-version COMMAND sunlens --version)
     string(REPLACE "." "[.]" VERSION_REGEX "${PROJECT_VERSION}")
     set_tests_properties(app-version PROPERTIES PASS_REGULAR_EXPRESSION "SUNLENS ${VERSION_REGEX}"

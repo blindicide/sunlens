@@ -9,6 +9,7 @@ class QNetworkReply;
 
 namespace sunlens {
 
+[[nodiscard]] QString normalizedProxyHost(QString host);
 [[nodiscard]] QByteArray tunConfig(const QString& protocol, const QString& host, int port);
 
 class ProxyController final : public QObject {

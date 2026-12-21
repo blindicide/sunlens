@@ -15,9 +15,8 @@
 using namespace Qt::StringLiterals;
 
 namespace sunlens {
-namespace {
 
-QString proxyHost(QString host) {
+QString normalizedProxyHost(QString host) {
     host = host.trimmed();
     if (host.startsWith(u'[') && host.endsWith(u']'))
         host = host.sliced(1, host.size() - 2);
@@ -33,6 +32,8 @@ QString proxyHost(QString host) {
     return ascii.size() <= 253 && domain.match(ascii).hasMatch() ? ascii : QString{};
 }
 
+namespace {
+
 bool validEndpoint(const QString& protocol, const QString& host, int port) {
     return (protocol == u"http" || protocol == u"socks5") && !host.isEmpty() && port >= 1 &&
            port <= 65535;
@@ -41,7 +42,7 @@ bool validEndpoint(const QString& protocol, const QString& host, int port) {
 } // namespace
 
 QByteArray tunConfig(const QString& protocol, const QString& host, int port) {
-    const auto normalized = proxyHost(host);
+    const auto normalized = normalizedProxyHost(host);
     if (!validEndpoint(protocol, normalized, port) || QHostAddress(normalized).isNull())
         return {};
 
@@ -94,7 +95,7 @@ void ProxyController::test(const QString& protocol, const QString& host, int por
                            const QString& username, const QString& password) {
     if (busy())
         return;
-    const auto normalized = proxyHost(host);
+    const auto normalized = normalizedProxyHost(host);
     if (!validEndpoint(protocol, normalized, port)) {
         setStatus(tr("Введите адрес прокси и порт от 1 до 65535."));
         return;
