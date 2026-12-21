@@ -24,7 +24,7 @@ constexpr auto PrivatePermissions = QFileDevice::ReadOwner | QFileDevice::WriteO
 #endif
 
 QString profilePath(const QString& mode) {
-    if (mode != u"proxy" && mode != u"double-proxy")
+    if (mode != u"proxy" && mode != u"double-proxy" && mode != u"subscriptions")
         return {};
     const auto configDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     return configDir.isEmpty() ? QString{} : QDir(configDir).filePath(mode + u".profile"_s);

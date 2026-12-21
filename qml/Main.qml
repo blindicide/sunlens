@@ -15,6 +15,49 @@ ApplicationWindow {
     readonly property bool decorationsReady: logo.status === Image.Ready && wallpaper.status === Image.Ready
     property string proxySaveStatus
     property string doubleProxySaveStatus
+    property string subscriptionSaveStatus
+    property var subscriptions: []
+
+    function selectSubscription(index) {
+        subscriptionPicker.currentIndex = index
+        subscriptionName.text = index < 0 ? "" : subscriptions[index].name
+        subscriptionLink.text = index < 0 ? "" : subscriptions[index].link
+        doubleProxyForm.subscriptionSettingsEdited()
+    }
+
+    function writeSubscriptions(entries) {
+        if (!savedProfiles.save("subscriptions", { entries: entries })) {
+            subscriptionSaveStatus = "Не удалось сохранить список подписок."
+            return false
+        }
+        subscriptionSaveStatus = ""
+        subscriptions = entries
+        return true
+    }
+
+    function saveSubscription() {
+        const name = subscriptionName.text.trim()
+        const link = subscriptionLink.text.trim()
+        if (!name || !doubleProxyController.validSubscriptionLink(link))
+            return
+        const entries = subscriptions.slice()
+        let index = entries.findIndex(entry => entry.link === link)
+        if (index < 0)
+            index = entries.length
+        entries[index] = { name: name, link: link }
+        if (writeSubscriptions(entries))
+            subscriptionPicker.currentIndex = index
+    }
+
+    function removeSubscription() {
+        const index = subscriptionPicker.currentIndex
+        if (index < 0)
+            return
+        const entries = subscriptions.slice()
+        entries.splice(index, 1)
+        if (writeSubscriptions(entries))
+            selectSubscription(-1)
+    }
 
     function saveProxySettings() {
         proxySaveStatus = savedProfiles.save("proxy", {
@@ -50,6 +93,19 @@ ApplicationWindow {
             upstreamPassword.text = doubleProxy.password || ""
             localProxyPort.text = doubleProxy.localPort || "1081"
         }
+        const saved = savedProfiles.load("subscriptions")
+        subscriptions = saved.entries || []
+        if (!saved.entries && doubleProxyController.validSubscriptionLink(subscriptionLink.text)) {
+            const legacy = [{ name: "Сохранённая подписка", link: subscriptionLink.text.trim() }]
+            writeSubscriptions(legacy)
+        }
+        const index = subscriptions.findIndex(entry => entry.link === subscriptionLink.text.trim())
+        if (index >= 0)
+            selectSubscription(index)
+        else if (!subscriptionLink.text && subscriptions.length > 0)
+            selectSubscription(0)
+        else
+            subscriptionPicker.currentIndex = -1
     }
 
     onClosing: {
@@ -161,6 +217,13 @@ ApplicationWindow {
                 TabButton { text: "Прокси" }
                 TabButton { text: "Двойной прокси" }
                 TabButton { text: "Диагностика" }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: tabs.currentIndex === 1 && text.length > 0
+                wrapMode: Text.WordWrap
+                text: doubleProxyController.traffic
+                Accessible.role: Accessible.StaticText
             }
             StackLayout {
                 currentIndex: tabs.currentIndex
@@ -295,6 +358,44 @@ ApplicationWindow {
                             if (rememberDoubleProxy.checked)
                                 doubleProxySaveTimer.restart()
                         }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            enabled: doubleProxyForm.editable
+                            ComboBox {
+                                id: subscriptionPicker
+                                objectName: "subscriptionPicker"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                model: window.subscriptions
+                                textRole: "name"
+                                displayText: currentIndex < 0 ? "Сохранённые подписки" : currentText
+                                Accessible.name: "Сохранённые подписки"
+                                onActivated: index => window.selectSubscription(index)
+                            }
+                            Button {
+                                text: "Удалить"
+                                enabled: subscriptionPicker.currentIndex >= 0
+                                onClicked: window.removeSubscription()
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            enabled: doubleProxyForm.editable
+                            TextField {
+                                id: subscriptionName
+                                objectName: "subscriptionName"
+                                Layout.fillWidth: true
+                                maximumLength: 100
+                                placeholderText: "Название подписки"
+                                Accessible.name: placeholderText
+                            }
+                            Button {
+                                text: "Сохранить подписку"
+                                enabled: subscriptionName.text.trim().length > 0
+                                         && doubleProxyController.validSubscriptionLink(subscriptionLink.text)
+                                onClicked: window.saveSubscription()
+                            }
+                        }
                         TextField {
                             id: subscriptionLink
                             objectName: "subscriptionLink"
@@ -304,7 +405,16 @@ ApplicationWindow {
                             Accessible.name: placeholderText
                             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                             echoMode: TextInput.PasswordEchoOnEdit
-                            onTextEdited: doubleProxyForm.subscriptionSettingsEdited()
+                            onTextEdited: {
+                                subscriptionPicker.currentIndex = -1
+                                doubleProxyForm.subscriptionSettingsEdited()
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: window.subscriptionSaveStatus.length > 0
+                            wrapMode: Text.WordWrap
+                            text: window.subscriptionSaveStatus
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -354,16 +464,53 @@ ApplicationWindow {
                         ComboBox {
                             id: subscriptionNode
                             Layout.fillWidth: true
-                            enabled: doubleProxyForm.editable && count > 0
+                            enabled: count > 0 && !doubleProxyController.busy
                             model: doubleProxyController.nodes
-                            displayText: count > 0 ? currentText : "Узел подписки"
+                            displayText: currentIndex >= 0 ? currentText + latencySuffix(currentIndex) : "Узел подписки"
                             Accessible.name: "Узел подписки"
+                            function latencySuffix(index) {
+                                const result = doubleProxyController.latency[index]
+                                return result ? " — " + result : ""
+                            }
+                            delegate: ItemDelegate {
+                                id: nodeDelegate
+                                required property int index
+                                required property string modelData
+                                width: subscriptionNode.width
+                                text: modelData + subscriptionNode.latencySuffix(index)
+                                contentItem: Label {
+                                    text: nodeDelegate.text
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                highlighted: subscriptionNode.highlightedIndex === index
+                            }
+                        }
+                        RowLayout {
+                            id: nodeTests
+                            readonly property bool canTest: !doubleProxyController.busy && !doubleProxyController.testing
+                            Button {
+                                text: "Проверить узел"
+                                enabled: nodeTests.canTest && subscriptionNode.currentIndex >= 0
+                                onClicked: doubleProxyController.testLatency(subscriptionNode.currentIndex)
+                            }
+                            Button {
+                                text: "Проверить все"
+                                enabled: nodeTests.canTest && subscriptionNode.count > 0
+                                onClicked: doubleProxyController.testAllLatencies()
+                            }
+                            Button {
+                                text: "Отменить"
+                                visible: doubleProxyController.testing && !doubleProxyController.running
+                                onClicked: doubleProxyController.stop()
+                            }
                         }
                         RowLayout {
                             Label { text: "Локальный порт" }
-                        ProxyPortField {
-                            id: localProxyPort
-                            objectName: "localProxyPort"
+                            ProxyPortField {
+                                id: localProxyPort
+                                objectName: "localProxyPort"
                                 text: "1081"
                                 enabled: doubleProxyForm.editable
                                 placeholderText: "Локальный порт"
@@ -409,6 +556,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: doubleProxyController.status
+                            textFormat: Text.PlainText
                             Accessible.role: Accessible.StaticText
                         }
                     }
@@ -421,7 +569,7 @@ ApplicationWindow {
                         text: "SUNLENS " + appVersion
                               + "\nTUN: ручной запуск sing-box на Windows; не проверен"
                               + "\nАвтоподключение и Xray: не реализованы"
-                              + "\nСчётчики трафика: недоступны, измерения не ведутся"
+                              + "\nСчётчики трафика: локальные сеансы двойного прокси"
                               + "\nКритерии выпуска v1.0.0 не выполнены."
                         Accessible.name: "Состояние компонентов"
                     }

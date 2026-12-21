@@ -5,8 +5,12 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocale>
 #include <QNetworkReply>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QUrlQuery>
+#include <QUuid>
 
 using namespace Qt::StringLiterals;
 
@@ -16,6 +20,10 @@ namespace {
 constexpr qsizetype SubscriptionLimit = 2 * 1024 * 1024;
 constexpr int StartupTimeout = 10000;
 constexpr int DownloadTimeout = 15000;
+constexpr int LatencyTimeout = 5000;
+constexpr int ConcurrentTests = 4;
+
+QString nodeTag(int index) { return u"node-%1"_s.arg(index); }
 
 QString coreExecutable() {
 #ifdef Q_OS_WIN
@@ -27,15 +35,21 @@ QString coreExecutable() {
     return QFileInfo(bundled).isExecutable() ? bundled : QStandardPaths::findExecutable(name);
 }
 
-QByteArray makeCoreConfig(QJsonObject node, const QNetworkProxy& proxy, int localPort) {
+QByteArray makeCoreConfig(const Subscription& subscription, int nodeIndex, const QNetworkProxy& proxy,
+                          int localPort, quint16 controlPort, const QByteArray& controlKey) {
     const QJsonObject upstream{{u"type"_s, u"http"_s},
                                {u"tag"_s, u"upstream"_s},
                                {u"server"_s, proxy.hostName()},
                                {u"server_port"_s, proxy.port()},
                                {u"username"_s, proxy.user()},
                                {u"password"_s, proxy.password()}};
-    node.insert(u"tag"_s, u"subscription"_s);
-    node.insert(u"detour"_s, u"upstream"_s);
+    QJsonArray outbounds{upstream};
+    for (qsizetype i = 0; i < subscription.nodes.size(); ++i) {
+        auto node = subscription.nodes.at(i).outbound;
+        node.insert(u"tag"_s, nodeTag(static_cast<int>(i)));
+        node.insert(u"detour"_s, u"upstream"_s);
+        outbounds.append(node);
+    }
     const QJsonObject inbound{{u"type"_s, u"mixed"_s},
                               {u"listen"_s, u"127.0.0.1"_s},
                               {u"listen_port"_s, localPort},
@@ -43,13 +57,17 @@ QByteArray makeCoreConfig(QJsonObject node, const QNetworkProxy& proxy, int loca
     const QJsonObject localDns{{u"type"_s, u"local"_s}, {u"tag"_s, u"system"_s}};
     const QJsonObject route{
         {u"rules"_s, QJsonArray{QJsonObject{{u"network"_s, u"udp"_s}, {u"action"_s, u"reject"_s}}}},
-        {u"final"_s, u"subscription"_s}};
+        {u"final"_s, nodeTag(nodeIndex)}};
+    const QJsonObject control{{u"external_controller"_s, u"127.0.0.1:%1"_s.arg(controlPort)},
+                              {u"secret"_s, QString::fromLatin1(controlKey)},
+                              {u"access_control_allow_origin"_s, QJsonArray{u"http://127.0.0.1"_s}}};
     return QJsonDocument(QJsonObject{
                              {u"log"_s, QJsonObject{{u"level"_s, u"info"_s}}},
                              {u"dns"_s, QJsonObject{{u"servers"_s, QJsonArray{localDns}}}},
-                             {u"inbounds"_s, QJsonArray{inbound}},
-                             {u"outbounds"_s, QJsonArray{node, upstream}},
+                             {u"inbounds"_s, localPort ? QJsonArray{inbound} : QJsonArray{}},
+                             {u"outbounds"_s, outbounds},
                              {u"route"_s, route},
+                             {u"experimental"_s, QJsonObject{{u"clash_api"_s, control}}},
                          })
         .toJson(QJsonDocument::Compact);
 }
@@ -57,13 +75,16 @@ QByteArray makeCoreConfig(QJsonObject node, const QNetworkProxy& proxy, int loca
 } // namespace
 
 DoubleProxyController::DoubleProxyController(QObject* parent) : QObject(parent) {
+    controlNetwork_.setProxy(QNetworkProxy::NoProxy);
+    trafficTimer_.setInterval(1000);
+    connect(&trafficTimer_, &QTimer::timeout, this, &DoubleProxyController::sampleTraffic);
     deadline_.setSingleShot(true);
     connect(&deadline_, &QTimer::timeout, this, [this] {
         if (state_ == State::Downloading && reply_) {
             downloadTimedOut_ = true;
             reply_->abort();
         } else if (state_ == State::Starting) {
-            stopCore(tr("sing-box не запустил локальный прокси вовремя."));
+            stopCore(tr("sing-box не успел запуститься."));
         }
     });
     core_.setStandardOutputFile(QProcess::nullDevice());
@@ -84,6 +105,7 @@ DoubleProxyController::DoubleProxyController(QObject* parent) : QObject(parent) 
         if (error == QProcess::FailedToStart) {
             deadline_.stop();
             coreConfig_.clear();
+            clearTests();
             update(State::Idle, state_ == State::Stopping ? stopReason_
                                                            : tr("Не удалось запустить sing-box."));
         }
@@ -91,11 +113,24 @@ DoubleProxyController::DoubleProxyController(QObject* parent) : QObject(parent) 
     connect(&core_, &QProcess::finished, this, [this] {
         deadline_.stop();
         coreConfig_.clear();
+        trafficTimer_.stop();
+        endingSession_ = false;
+        ++generation_;
+        if (trafficReply_)
+            trafficReply_->abort();
+        clearTests();
         auto reason = tr("sing-box завершил работу.");
         if (state_ == State::Stopping)
             reason = stopReason_;
         else if (state_ == State::Starting)
-            reason = tr("sing-box не открыл прокси. Проверьте конфигурацию ядра и порт.");
+            reason = tr("sing-box не запустился. Проверьте версию ядра и доступность порта.");
+        if (localPort_ && trafficAvailable_) {
+            const QLocale locale;
+            trafficStatus_ = tr("За сеанс: ↓ %1 / ↑ %2")
+                                 .arg(locale.formattedDataSize(downTotal_),
+                                      locale.formattedDataSize(upTotal_));
+            emit trafficChanged();
+        }
         update(State::Idle, reason);
     });
 }
@@ -114,6 +149,10 @@ bool DoubleProxyController::running() const { return state_ == State::Running; }
 
 QString DoubleProxyController::status() const { return status_; }
 
+QStringList DoubleProxyController::latency() const { return latency_; }
+bool DoubleProxyController::testing() const { return !testQueue_.isEmpty() || activeTests_ > 0; }
+QString DoubleProxyController::traffic() const { return trafficStatus_; }
+
 QStringList DoubleProxyController::nodes() const {
     QStringList names;
     for (const auto& node : subscription_.nodes)
@@ -131,9 +170,17 @@ void DoubleProxyController::clearSubscription() {
     if (state_ == State::Idle && !subscription_.nodes.isEmpty()) {
         subscription_ = {};
         upstream_ = {};
+        latency_.clear();
+        emit latencyChanged();
         emit nodesChanged();
         update(State::Idle, {});
     }
+}
+
+bool DoubleProxyController::validSubscriptionLink(const QString& link) {
+    const QUrl url(link.trimmed(), QUrl::StrictMode);
+    return url.isValid() && url.scheme() == u"https" && !url.host().isEmpty() &&
+           url.userInfo().isEmpty();
 }
 
 void DoubleProxyController::load(const QString& link, const QString& host, int port,
@@ -143,8 +190,7 @@ void DoubleProxyController::load(const QString& link, const QString& host, int p
     clearSubscription();
     upstream_ = {};
     const QUrl url(link.trimmed(), QUrl::StrictMode);
-    if (!url.isValid() || url.scheme() != u"https" || url.host().isEmpty() ||
-        !url.userInfo().isEmpty()) {
+    if (!validSubscriptionLink(link)) {
         update(State::Idle, tr("Введите HTTPS-ссылку на подписку."));
         return;
     }
@@ -210,6 +256,8 @@ void DoubleProxyController::finishDownload(QNetworkReply* reply) {
         status = tr("Не удалось загрузить подписку через HTTP-прокси.");
     else {
         subscription_ = parseSubscription(std::move(body_));
+        latency_.fill(tr("Не проверен"), subscription_.nodes.size());
+        emit latencyChanged();
         if (subscription_.nodes.isEmpty())
             status = tr("В подписке нет поддерживаемых узлов VLESS или Trojan.");
         else
@@ -231,19 +279,50 @@ void DoubleProxyController::start(int nodeIndex, int localPort) {
         update(State::Idle, tr("Введите локальный порт от 1 до 65535."));
         return;
     }
+    launchCore(nodeIndex, localPort);
+}
+
+void DoubleProxyController::launchCore(int nodeIndex, int localPort) {
     const auto executable = coreExecutable();
     if (executable.isEmpty()) {
+        clearTests();
         update(State::Idle,
                tr("sing-box не найден. Добавьте его в PATH или в cores/sing-box рядом с SUNLENS."));
         return;
     }
+    QTcpServer portPicker;
+    if (!portPicker.listen(QHostAddress::LocalHost)) {
+        clearTests();
+        update(State::Idle, tr("Не удалось выделить локальный порт управления."));
+        return;
+    }
+    // Keep the first reservation open while choosing again if it matches the mixed port.
+    QTcpServer alternatePort;
+    if (portPicker.serverPort() == localPort && !alternatePort.listen(QHostAddress::LocalHost)) {
+        clearTests();
+        update(State::Idle, tr("Не удалось выделить локальный порт управления."));
+        return;
+    }
+    controlPort_ = alternatePort.isListening() ? alternatePort.serverPort() : portPicker.serverPort();
+    controlKey_ = QUuid::createUuid().toByteArray(QUuid::Id128);
+    ++generation_;
     localPort_ = localPort;
+    if (localPort_) {
+        activeNode_ = subscription_.nodes.at(nodeIndex).label;
+        downTotal_ = upTotal_ = previousSample_ = 0;
+        trafficAvailable_ = false;
+        trafficStatus_ = tr("Ожидание счётчиков трафика…");
+        emit trafficChanged();
+    }
     coreLine_.clear();
-    coreConfig_ = makeCoreConfig(subscription_.nodes.at(nodeIndex).outbound, upstream_, localPort);
+    coreConfig_ = makeCoreConfig(subscription_, nodeIndex, upstream_, localPort_, controlPort_,
+                                 controlKey_);
     // QProcess may emit started or errorOccurred synchronously on Windows.
     state_ = State::Starting;
-    status_ = tr("Запускаем локальный прокси…");
+    status_ = localPort_ ? tr("Запускаем локальный прокси…") : tr("Запускаем проверку узлов…");
     deadline_.start(StartupTimeout);
+    portPicker.close();
+    alternatePort.close();
     core_.start(executable, {u"run"_s, u"--disable-color"_s, u"-c"_s, u"stdin"_s});
     if (state_ == State::Starting)
         emit changed();
@@ -260,7 +339,17 @@ void DoubleProxyController::readCoreStatus() {
         if (lines.at(i).contains(" sing-box started (")) {
             deadline_.stop();
             coreLine_.clear();
-            update(State::Running, tr("Локальный прокси HTTP / SOCKS5: 127.0.0.1:%1").arg(localPort_));
+            if (localPort_) {
+                trafficClock_.start();
+                trafficTimer_.start();
+                update(State::Running,
+                       tr("Локальный прокси HTTP / SOCKS5: 127.0.0.1:%1\nАктивный узел: %2")
+                           .arg(localPort_).arg(activeNode_));
+                sampleTraffic();
+            } else {
+                update(State::Testing, tr("Проверяем задержку узлов…"));
+                dispatchTests();
+            }
             return;
         }
     }
@@ -274,8 +363,126 @@ void DoubleProxyController::stopCore(const QString& reason) {
 }
 
 void DoubleProxyController::stop() {
-    if (state_ == State::Running || state_ == State::Starting)
+    if (state_ == State::Running && !endingSession_) {
+        endingSession_ = true;
+        trafficTimer_.stop();
+        update(State::Stopping, tr("Останавливаем локальный прокси…"));
+        sampleTraffic();
+    } else if (state_ == State::Starting || state_ == State::Testing) {
         stopCore(tr("Локальный прокси остановлен."));
+    }
+}
+
+QNetworkRequest DoubleProxyController::coreRequest(const QString& path, int timeout) const {
+    QNetworkRequest request(QUrl(u"http://127.0.0.1:%1%2"_s.arg(controlPort_).arg(path)));
+    request.setRawHeader("Authorization", "Bearer " + controlKey_);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(timeout);
+    return request;
+}
+
+void DoubleProxyController::sampleTraffic() {
+    if (trafficReply_)
+        return;
+    const bool finalSample = endingSession_;
+    const auto generation = generation_;
+    auto* reply = controlNetwork_.get(coreRequest(u"/connections"_s, 2000));
+    trafficReply_ = reply;
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received) {
+        if (received > 4 * 1024 * 1024)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, finalSample] {
+        reply->deleteLater();
+        trafficReply_.clear();
+        if (generation != generation_)
+            return;
+        const auto counters = QJsonDocument::fromJson(reply->readAll()).object();
+        const auto down = counters.value(u"downloadTotal"_s).toInteger(-1);
+        const auto up = counters.value(u"uploadTotal"_s).toInteger(-1);
+        if (reply->error() == QNetworkReply::NoError && down >= downTotal_ && up >= upTotal_) {
+            const auto time = trafficClock_.elapsed();
+            const double seconds = qMax<qint64>(time - previousSample_, 1) / 1000.0;
+            const auto downRate = static_cast<qint64>((down - downTotal_) / seconds);
+            const auto upRate = static_cast<qint64>((up - upTotal_) / seconds);
+            downTotal_ = down;
+            upTotal_ = up;
+            previousSample_ = time;
+            trafficAvailable_ = true;
+            const QLocale locale;
+            trafficStatus_ = tr("Скорость: ↓ %1/с / ↑ %2/с\nЗа сеанс: ↓ %3 / ↑ %4")
+                                 .arg(locale.formattedDataSize(downRate), locale.formattedDataSize(upRate),
+                                      locale.formattedDataSize(down), locale.formattedDataSize(up));
+        } else {
+            trafficStatus_ = tr("Счётчики временно недоступны.");
+        }
+        emit trafficChanged();
+        if (finalSample)
+            stopCore(tr("Локальный прокси остановлен."));
+        else if (endingSession_)
+            sampleTraffic();
+    });
+}
+
+void DoubleProxyController::testLatency(int nodeIndex) {
+    if (nodeIndex >= 0 && nodeIndex < subscription_.nodes.size())
+        queueTests({nodeIndex});
+}
+
+void DoubleProxyController::testAllLatencies() {
+    QList<int> indices;
+    for (qsizetype i = 0; i < subscription_.nodes.size(); ++i)
+        indices.append(static_cast<int>(i));
+    queueTests(indices);
+}
+
+void DoubleProxyController::queueTests(const QList<int>& nodes) {
+    if (nodes.isEmpty() || testing() || (state_ != State::Idle && state_ != State::Running))
+        return;
+    for (const int index : nodes) {
+        latency_[index] = tr("Проверяем…");
+        testQueue_.enqueue(index);
+    }
+    emit latencyChanged();
+    if (state_ == State::Running)
+        dispatchTests();
+    else
+        launchCore(nodes.first(), 0);
+}
+
+void DoubleProxyController::dispatchTests() {
+    while (activeTests_ < ConcurrentTests && !testQueue_.isEmpty()) {
+        const int index = testQueue_.dequeue();
+        const auto generation = generation_;
+        const QUrlQuery query{{u"url"_s, u"https://www.google.com/generate_204"_s},
+                             {u"timeout"_s, QString::number(LatencyTimeout)}};
+        const auto path = u"/proxies/%1/delay?%2"_s.arg(nodeTag(index), query.toString(QUrl::FullyEncoded));
+        ++activeTests_;
+        auto* reply = controlNetwork_.get(coreRequest(path, LatencyTimeout + 1500));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, index, generation] {
+            reply->deleteLater();
+            if (generation != generation_ || (state_ != State::Running && state_ != State::Testing))
+                return;
+            --activeTests_;
+            const auto delay = QJsonDocument::fromJson(reply->readAll()).object().value(u"delay"_s).toInt();
+            latency_[index] = reply->error() == QNetworkReply::NoError && delay > 0
+                                  ? tr("%1 мс").arg(delay) : tr("Нет ответа");
+            emit latencyChanged();
+            if (!testing() && state_ == State::Testing)
+                stopCore(tr("Проверка узлов завершена."));
+            else
+                dispatchTests();
+        });
+    }
+}
+
+void DoubleProxyController::clearTests() {
+    testQueue_.clear();
+    activeTests_ = 0;
+    for (auto& result : latency_)
+        if (result == tr("Проверяем…"))
+            result = tr("Не проверен");
+    emit latencyChanged();
 }
 
 } // namespace sunlens
