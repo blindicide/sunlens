@@ -1,5 +1,6 @@
 #include "double_proxy.hpp"
 #include "proxy.hpp"
+#include "saved_profiles.hpp"
 #include "sunlens/version.hpp"
 
 #include <QCommandLineParser>
@@ -57,10 +58,12 @@ int main(int argc, char* argv[]) {
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
     sunlens::ProxyController proxy;
     sunlens::DoubleProxyController doubleProxy;
+    sunlens::SavedProfiles savedProfiles;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appVersion"), sunlens::Version);
     engine.rootContext()->setContextProperty(QStringLiteral("proxyController"), &proxy);
     engine.rootContext()->setContextProperty(QStringLiteral("doubleProxyController"), &doubleProxy);
+    engine.rootContext()->setContextProperty(QStringLiteral("savedProfiles"), &savedProfiles);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Sunlens/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -83,9 +86,7 @@ int main(int argc, char* argv[]) {
                 tabs->setProperty("currentIndex", 1);
                 QTimer::singleShot(100, window, [window] {
                     const auto* port = window->findChild<QQuickItem*>(QStringLiteral("localProxyPort"));
-                    const bool correctPort =
-                        port && port->property("text").toString() == QStringLiteral("1081");
-                    QCoreApplication::exit(checkWindow(*window, true) && correctPort ? 0 : 1);
+                    QCoreApplication::exit(checkWindow(*window, true) && port ? 0 : 1);
                 });
             });
         });

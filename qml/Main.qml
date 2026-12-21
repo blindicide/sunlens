@@ -13,6 +13,66 @@ ApplicationWindow {
     title: "SUNLENS " + appVersion + " · 5КР001-1"
     color: palette.window
     readonly property bool decorationsReady: logo.status === Image.Ready && wallpaper.status === Image.Ready
+    property string proxySaveStatus
+    property string doubleProxySaveStatus
+
+    function saveProxySettings() {
+        proxySaveStatus = savedProfiles.save("proxy", {
+            protocol: proxyType.currentValue, host: proxyHost.text, port: proxyPort.text,
+            username: proxyUsername.text, "password": proxyPassword.text
+        }) ? "" : "Не удалось сохранить настройки прокси."
+    }
+
+    function saveDoubleProxySettings() {
+        doubleProxySaveStatus = savedProfiles.save("double-proxy", {
+            link: subscriptionLink.text, host: upstreamHost.text, port: upstreamPort.text,
+            username: upstreamUser.text, "password": upstreamPassword.text, localPort: localProxyPort.text
+        }) ? "" : "Не удалось сохранить подписку и настройки прокси."
+    }
+
+    Component.onCompleted: {
+        const proxy = savedProfiles.load("proxy")
+        rememberProxy.checked = Object.keys(proxy).length > 0
+        if (rememberProxy.checked) {
+            proxyType.currentIndex = proxy.protocol === "socks5" ? 1 : 0
+            proxyHost.text = proxy.host || ""
+            proxyPort.text = proxy.port || ""
+            proxyUsername.text = proxy.username || ""
+            proxyPassword.text = proxy.password || ""
+        }
+        const doubleProxy = savedProfiles.load("double-proxy")
+        rememberDoubleProxy.checked = Object.keys(doubleProxy).length > 0
+        if (rememberDoubleProxy.checked) {
+            subscriptionLink.text = doubleProxy.link || ""
+            upstreamHost.text = doubleProxy.host || ""
+            upstreamPort.text = doubleProxy.port || ""
+            upstreamUser.text = doubleProxy.username || ""
+            upstreamPassword.text = doubleProxy.password || ""
+            localProxyPort.text = doubleProxy.localPort || "1081"
+        }
+    }
+
+    onClosing: {
+        if (proxySaveTimer.running) {
+            proxySaveTimer.stop()
+            saveProxySettings()
+        }
+        if (doubleProxySaveTimer.running) {
+            doubleProxySaveTimer.stop()
+            saveDoubleProxySettings()
+        }
+    }
+
+    Timer {
+        id: proxySaveTimer
+        interval: 350
+        onTriggered: window.saveProxySettings()
+    }
+    Timer {
+        id: doubleProxySaveTimer
+        interval: 350
+        onTriggered: window.saveDoubleProxySettings()
+    }
 
     background: Image {
         id: wallpaper
@@ -131,6 +191,7 @@ ApplicationWindow {
                                 valueRole: "kind"
                                 model: [ { label: "HTTP CONNECT", kind: "http" },
                                          { label: "SOCKS5", kind: "socks5" } ]
+                                onActivated: if (rememberProxy.checked) proxySaveTimer.restart()
                             }
                             TextField {
                                 id: proxyHost
@@ -139,6 +200,7 @@ ApplicationWindow {
                                 placeholderText: "Адрес прокси"
                                 Accessible.name: placeholderText
                                 maximumLength: 253
+                                onTextEdited: if (rememberProxy.checked) proxySaveTimer.restart()
                             }
                             TextField {
                                 id: proxyPort
@@ -149,6 +211,7 @@ ApplicationWindow {
                                 inputMethodHints: Qt.ImhDigitsOnly
                                 maximumLength: 5
                                 validator: IntValidator { bottom: 1; top: 65535 }
+                                onTextEdited: if (rememberProxy.checked) proxySaveTimer.restart()
                             }
                         }
                         RowLayout {
@@ -160,6 +223,7 @@ ApplicationWindow {
                                 placeholderText: "Имя пользователя (необязательно)"
                                 Accessible.name: placeholderText
                                 inputMethodHints: Qt.ImhNoPredictiveText
+                                onTextEdited: if (rememberProxy.checked) proxySaveTimer.restart()
                             }
                             TextField {
                                 id: proxyPassword
@@ -167,6 +231,7 @@ ApplicationWindow {
                                 placeholderText: "Пароль (необязательно)"
                                 Accessible.name: placeholderText
                                 echoMode: TextInput.Password
+                                onTextEdited: if (rememberProxy.checked) proxySaveTimer.restart()
                             }
                         }
                         RowLayout {
@@ -180,6 +245,24 @@ ApplicationWindow {
                                                                 proxyPassword.text)
                             }
                             Button { text: "Сохранить TUN JSON"; onClicked: saveTun.open() }
+                        }
+                        CheckBox {
+                            id: rememberProxy
+                            text: "Запоминать прокси и данные входа"
+                            onToggled: {
+                                proxySaveTimer.stop()
+                                if (checked)
+                                    window.saveProxySettings()
+                                else
+                                    window.proxySaveStatus = savedProfiles.forget("proxy")
+                                            ? "" : "Не удалось удалить сохранённые настройки."
+                            }
+                        }
+                        Label {
+                            visible: window.proxySaveStatus.length > 0
+                            text: window.proxySaveStatus
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
                         }
                         Label {
                             Layout.fillWidth: true
@@ -207,6 +290,11 @@ ApplicationWindow {
                         width: doubleProxyView.availableWidth
                         spacing: 8
                         readonly property bool editable: !doubleProxyController.busy && !doubleProxyController.running
+                        function subscriptionSettingsEdited() {
+                            doubleProxyController.clearSubscription()
+                            if (rememberDoubleProxy.checked)
+                                doubleProxySaveTimer.restart()
+                        }
                         TextField {
                             id: subscriptionLink
                             objectName: "subscriptionLink"
@@ -216,7 +304,7 @@ ApplicationWindow {
                             Accessible.name: placeholderText
                             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                             echoMode: TextInput.PasswordEchoOnEdit
-                            onTextEdited: doubleProxyController.clearSubscription()
+                            onTextEdited: doubleProxyForm.subscriptionSettingsEdited()
                         }
                         RowLayout {
                             Layout.fillWidth: true
@@ -227,12 +315,12 @@ ApplicationWindow {
                                 placeholderText: "Адрес HTTP-прокси"
                                 Accessible.name: placeholderText
                                 maximumLength: 253
-                                onTextEdited: doubleProxyController.clearSubscription()
+                                onTextEdited: doubleProxyForm.subscriptionSettingsEdited()
                             }
                             ProxyPortField {
                                 id: upstreamPort
                                 placeholderText: "Порт"
-                                onTextEdited: doubleProxyController.clearSubscription()
+                                onTextEdited: doubleProxyForm.subscriptionSettingsEdited()
                             }
                         }
                         RowLayout {
@@ -244,7 +332,7 @@ ApplicationWindow {
                                 placeholderText: "Имя пользователя"
                                 Accessible.name: placeholderText
                                 inputMethodHints: Qt.ImhNoPredictiveText
-                                onTextEdited: doubleProxyController.clearSubscription()
+                                onTextEdited: doubleProxyForm.subscriptionSettingsEdited()
                             }
                             TextField {
                                 id: upstreamPassword
@@ -252,7 +340,7 @@ ApplicationWindow {
                                 placeholderText: "Пароль"
                                 Accessible.name: placeholderText
                                 echoMode: TextInput.Password
-                                onTextEdited: doubleProxyController.clearSubscription()
+                                onTextEdited: doubleProxyForm.subscriptionSettingsEdited()
                             }
                         }
                         Button {
@@ -279,6 +367,7 @@ ApplicationWindow {
                                 text: "1081"
                                 enabled: doubleProxyForm.editable
                                 placeholderText: "Локальный порт"
+                                onTextEdited: if (rememberDoubleProxy.checked) doubleProxySaveTimer.restart()
                             }
                             Button {
                                 text: doubleProxyController.running ? "Остановить" : "Запустить"
@@ -291,6 +380,24 @@ ApplicationWindow {
                                         doubleProxyController.start(subscriptionNode.currentIndex, Number(localProxyPort.text))
                                 }
                             }
+                        }
+                        CheckBox {
+                            id: rememberDoubleProxy
+                            text: "Запоминать подписку, прокси и данные входа"
+                            onToggled: {
+                                doubleProxySaveTimer.stop()
+                                if (checked)
+                                    window.saveDoubleProxySettings()
+                                else
+                                    window.doubleProxySaveStatus = savedProfiles.forget("double-proxy")
+                                            ? "" : "Не удалось удалить сохранённые настройки."
+                            }
+                        }
+                        Label {
+                            visible: window.doubleProxySaveStatus.length > 0
+                            text: window.doubleProxySaveStatus
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
                         }
                         Label {
                             Layout.fillWidth: true

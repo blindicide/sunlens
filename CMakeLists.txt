@@ -22,9 +22,13 @@ configure_file(cmake/version.hpp.in generated/sunlens/version.hpp @ONLY)
 add_library(sunlens_proxy STATIC
     src/app/proxy.cpp src/app/proxy.hpp
     src/app/double_proxy.cpp src/app/double_proxy.hpp
+    src/app/saved_profiles.cpp src/app/saved_profiles.hpp
     src/app/subscription.cpp src/app/subscription.hpp)
 target_include_directories(sunlens_proxy PUBLIC src/app)
 target_link_libraries(sunlens_proxy PUBLIC Qt6::Network)
+if(WIN32)
+    target_link_libraries(sunlens_proxy PRIVATE crypt32)
+endif()
 
 qt_add_executable(sunlens src/app/main.cpp)
 target_include_directories(sunlens PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -67,6 +71,9 @@ if(BUILD_TESTING)
     target_link_libraries(double_proxy_tests PRIVATE sunlens_proxy)
     add_test(NAME double-proxy-subscription COMMAND double_proxy_tests)
     set_tests_properties(double-proxy-subscription PROPERTIES TIMEOUT 8)
+    add_executable(saved_profiles_tests tests/saved_profiles_tests.cpp)
+    target_link_libraries(saved_profiles_tests PRIVATE sunlens_proxy)
+    add_test(NAME saved-profiles COMMAND saved_profiles_tests)
     add_test(NAME app-version COMMAND sunlens --version)
     string(REPLACE "." "[.]" VERSION_REGEX "${SUNLENS_VERSION}")
     set_tests_properties(app-version PROPERTIES PASS_REGULAR_EXPRESSION "SUNLENS ${VERSION_REGEX}"
