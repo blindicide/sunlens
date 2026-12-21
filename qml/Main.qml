@@ -17,12 +17,15 @@ ApplicationWindow {
     property string doubleProxySaveStatus
     property string subscriptionSaveStatus
     property var subscriptions: []
+    readonly property bool tunMode: tabs.currentIndex === 2
+    readonly property var nodeController: tunMode ? tunController : doubleProxyController
+    readonly property var otherController: tunMode ? doubleProxyController : tunController
 
     function selectSubscription(index) {
         subscriptionPicker.currentIndex = index
         subscriptionName.text = index < 0 ? "" : subscriptions[index].name
         subscriptionLink.text = index < 0 ? "" : subscriptions[index].link
-        doubleProxyForm.subscriptionSettingsEdited()
+        doubleProxyForm.subscriptionLinkEdited()
     }
 
     function writeSubscriptions(entries) {
@@ -194,21 +197,10 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: "SUNLENS не управляет системным подключением"
+                text: window.tunMode ? "VPN для всего устройства"
+                                     : "Режимы прокси не меняют системные маршруты"
                 font.pixelSize: 16
                 Accessible.role: Accessible.StaticText
-            }
-            Button {
-                text: "Запуск TUN из приложения недоступен"
-                enabled: false
-                Layout.preferredHeight: 52
-                Layout.fillWidth: true
-                Accessible.description: "Привилегированный сетевой помощник ещё не реализован"
-            }
-            Label {
-                text: "Проверка прокси не меняет системные настройки и не запускает TUN."
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
             }
             TabBar {
                 id: tabs
@@ -216,17 +208,18 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 TabButton { text: "Прокси" }
                 TabButton { text: "Двойной прокси" }
+                TabButton { text: "VPN (TUN)"; enabled: tunController.tunAvailable }
                 TabButton { text: "Диагностика" }
             }
             Label {
                 Layout.fillWidth: true
-                visible: tabs.currentIndex === 1 && text.length > 0
+                visible: (tabs.currentIndex === 1 || window.tunMode) && text.length > 0
                 wrapMode: Text.WordWrap
-                text: doubleProxyController.traffic
+                text: window.nodeController.traffic
                 Accessible.role: Accessible.StaticText
             }
             StackLayout {
-                currentIndex: tabs.currentIndex
+                currentIndex: tabs.currentIndex === 0 ? 0 : tabs.currentIndex === 3 ? 2 : 1
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 0
@@ -352,15 +345,33 @@ ApplicationWindow {
                         id: doubleProxyForm
                         width: doubleProxyView.availableWidth
                         spacing: 8
-                        readonly property bool editable: !doubleProxyController.busy && !doubleProxyController.running
+                        readonly property bool editable: !window.nodeController.busy && !window.nodeController.running
+                        readonly property bool otherIdle: !window.otherController.busy && !window.otherController.running
+                        readonly property bool subscriptionEditable: editable && otherIdle
                         function subscriptionSettingsEdited() {
                             doubleProxyController.clearSubscription()
                             if (rememberDoubleProxy.checked)
                                 doubleProxySaveTimer.restart()
                         }
+                        function subscriptionLinkEdited() {
+                            tunController.clearSubscription()
+                            subscriptionSettingsEdited()
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: window.tunMode && !tunController.tunAuthorized
+                            wrapMode: Text.WordWrap
+                            text: "Для подключения перезапустите SUNLENS с правами администратора."
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: !doubleProxyForm.otherIdle
+                            wrapMode: Text.WordWrap
+                            text: "Сначала остановите другой режим подключения."
+                        }
                         RowLayout {
                             Layout.fillWidth: true
-                            enabled: doubleProxyForm.editable
+                            enabled: doubleProxyForm.subscriptionEditable
                             ComboBox {
                                 id: subscriptionPicker
                                 objectName: "subscriptionPicker"
@@ -380,7 +391,7 @@ ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth: true
-                            enabled: doubleProxyForm.editable
+                            enabled: doubleProxyForm.subscriptionEditable
                             TextField {
                                 id: subscriptionName
                                 objectName: "subscriptionName"
@@ -400,14 +411,14 @@ ApplicationWindow {
                             id: subscriptionLink
                             objectName: "subscriptionLink"
                             Layout.fillWidth: true
-                            enabled: doubleProxyForm.editable
+                            enabled: doubleProxyForm.subscriptionEditable
                             placeholderText: "HTTPS-ссылка на подписку"
                             Accessible.name: placeholderText
                             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                             echoMode: TextInput.PasswordEchoOnEdit
                             onTextEdited: {
                                 subscriptionPicker.currentIndex = -1
-                                doubleProxyForm.subscriptionSettingsEdited()
+                                doubleProxyForm.subscriptionLinkEdited()
                             }
                         }
                         Label {
@@ -418,6 +429,7 @@ ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth: true
+                            visible: !window.tunMode
                             enabled: doubleProxyForm.editable
                             TextField {
                                 id: upstreamHost
@@ -435,6 +447,7 @@ ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth: true
+                            visible: !window.tunMode
                             enabled: doubleProxyForm.editable
                             TextField {
                                 id: upstreamUser
@@ -455,21 +468,21 @@ ApplicationWindow {
                         }
                         Button {
                             text: "Загрузить подписку"
-                            enabled: doubleProxyForm.editable && subscriptionLink.text.trim().length > 0
-                                     && upstreamHost.text.trim().length > 0 && upstreamPort.acceptableInput
-                            onClicked: doubleProxyController.load(subscriptionLink.text, upstreamHost.text,
+                            enabled: doubleProxyForm.subscriptionEditable && subscriptionLink.text.trim().length > 0
+                                     && (window.tunMode || (upstreamHost.text.trim().length > 0 && upstreamPort.acceptableInput))
+                            onClicked: window.nodeController.load(subscriptionLink.text, upstreamHost.text,
                                                                    Number(upstreamPort.text), upstreamUser.text,
                                                                    upstreamPassword.text)
                         }
                         ComboBox {
                             id: subscriptionNode
                             Layout.fillWidth: true
-                            enabled: count > 0 && !doubleProxyController.busy
-                            model: doubleProxyController.nodes
+                            enabled: count > 0 && !window.nodeController.busy
+                            model: window.nodeController.nodes
                             displayText: currentIndex >= 0 ? currentText + latencySuffix(currentIndex) : "Узел подписки"
                             Accessible.name: "Узел подписки"
                             function latencySuffix(index) {
-                                const result = doubleProxyController.latency[index]
+                                const result = window.nodeController.latency[index]
                                 return result ? " — " + result : ""
                             }
                             delegate: ItemDelegate {
@@ -489,47 +502,59 @@ ApplicationWindow {
                         }
                         RowLayout {
                             id: nodeTests
-                            readonly property bool canTest: !doubleProxyController.busy && !doubleProxyController.testing
+                            readonly property bool canTest: doubleProxyForm.otherIdle
+                                && !window.nodeController.busy && !window.nodeController.testing
                             Button {
                                 text: "Проверить узел"
                                 enabled: nodeTests.canTest && subscriptionNode.currentIndex >= 0
-                                onClicked: doubleProxyController.testLatency(subscriptionNode.currentIndex)
+                                onClicked: window.nodeController.testLatency(subscriptionNode.currentIndex)
                             }
                             Button {
                                 text: "Проверить все"
                                 enabled: nodeTests.canTest && subscriptionNode.count > 0
-                                onClicked: doubleProxyController.testAllLatencies()
+                                onClicked: window.nodeController.testAllLatencies()
                             }
                             Button {
                                 text: "Отменить"
-                                visible: doubleProxyController.testing && !doubleProxyController.running
-                                onClicked: doubleProxyController.stop()
+                                visible: window.nodeController.testing && !window.nodeController.running
+                                onClicked: window.nodeController.stop()
                             }
                         }
                         RowLayout {
-                            Label { text: "Локальный порт" }
+                            Label { text: "Локальный порт"; visible: !window.tunMode }
                             ProxyPortField {
                                 id: localProxyPort
                                 objectName: "localProxyPort"
                                 text: "1081"
+                                visible: !window.tunMode
                                 enabled: doubleProxyForm.editable
                                 placeholderText: "Локальный порт"
                                 onTextEdited: if (rememberDoubleProxy.checked) doubleProxySaveTimer.restart()
                             }
                             Button {
-                                text: doubleProxyController.running ? "Остановить" : "Запустить"
-                                enabled: doubleProxyController.running || (doubleProxyForm.editable
-                                         && subscriptionNode.currentIndex >= 0 && localProxyPort.acceptableInput)
+                                objectName: "nodeConnectButton"
+                                text: window.nodeController.running
+                                    ? (window.tunMode ? "Отключить VPN" : "Остановить")
+                                    : (window.tunMode ? "Подключить VPN" : "Запустить")
+                                enabled: window.nodeController.running || (doubleProxyForm.subscriptionEditable
+                                    && subscriptionNode.currentIndex >= 0
+                                    && (window.tunMode ? tunController.tunAuthorized : localProxyPort.acceptableInput))
                                 onClicked: {
-                                    if (doubleProxyController.running)
-                                        doubleProxyController.stop()
+                                    if (window.nodeController.running)
+                                        window.nodeController.stop()
                                     else
-                                        doubleProxyController.start(subscriptionNode.currentIndex, Number(localProxyPort.text))
+                                        window.nodeController.start(subscriptionNode.currentIndex, Number(localProxyPort.text))
                                 }
+                            }
+                            Button {
+                                text: "Отменить подключение"
+                                visible: window.tunMode && tunController.connecting
+                                onClicked: tunController.stop()
                             }
                         }
                         CheckBox {
                             id: rememberDoubleProxy
+                            visible: !window.tunMode
                             text: "Запоминать подписку, прокси и данные входа"
                             onToggled: {
                                 doubleProxySaveTimer.stop()
@@ -541,7 +566,7 @@ ApplicationWindow {
                             }
                         }
                         Label {
-                            visible: window.doubleProxySaveStatus.length > 0
+                            visible: !window.tunMode && window.doubleProxySaveStatus.length > 0
                             text: window.doubleProxySaveStatus
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
@@ -549,13 +574,14 @@ ApplicationWindow {
                         Label {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            text: "Для Proxifier: SOCKS5, 127.0.0.1:" + localProxyPort.text
-                                  + ". Включите разрешение имён через прокси."
+                            text: window.tunMode ? "Системный трафик направляется через выбранный узел. Proxifier не нужен."
+                                  : "Для Proxifier: SOCKS5, 127.0.0.1:" + localProxyPort.text
+                                    + ". Включите разрешение имён через прокси."
                         }
                         Label {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            text: doubleProxyController.status
+                            text: window.nodeController.status
                             textFormat: Text.PlainText
                             Accessible.role: Accessible.StaticText
                         }
@@ -567,9 +593,9 @@ ApplicationWindow {
                         readOnly: true
                         wrapMode: TextEdit.Wrap
                         text: "SUNLENS " + appVersion
-                              + "\nTUN: ручной запуск sing-box на Windows; не проверен"
+                              + "\nTUN: sing-box, Windows и Linux; нужны права администратора"
                               + "\nАвтоподключение и Xray: не реализованы"
-                              + "\nСчётчики трафика: локальные сеансы двойного прокси"
+                              + "\nСчётчики трафика: сеансы TUN и двойного прокси"
                               + "\nКритерии выпуска v1.0.0 не выполнены."
                         Accessible.name: "Состояние компонентов"
                     }

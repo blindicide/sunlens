@@ -23,11 +23,12 @@ add_library(sunlens_proxy STATIC
     src/app/proxy.cpp src/app/proxy.hpp
     src/app/double_proxy.cpp src/app/double_proxy.hpp
     src/app/saved_profiles.cpp src/app/saved_profiles.hpp
-    src/app/subscription.cpp src/app/subscription.hpp)
+    src/app/subscription.cpp src/app/subscription.hpp
+    src/app/tun_platform.cpp src/app/tun_platform.hpp)
 target_include_directories(sunlens_proxy PUBLIC src/app)
 target_link_libraries(sunlens_proxy PUBLIC Qt6::Network)
 if(WIN32)
-    target_link_libraries(sunlens_proxy PRIVATE crypt32)
+    target_link_libraries(sunlens_proxy PRIVATE crypt32 advapi32)
 endif()
 
 qt_add_executable(sunlens src/app/main.cpp)

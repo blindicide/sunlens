@@ -3,6 +3,7 @@
 #include "subscription.hpp"
 
 #include <QElapsedTimer>
+#include <QLockFile>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QPointer>
@@ -24,9 +25,13 @@ class DoubleProxyController final : public QObject {
     Q_PROPERTY(QStringList latency READ latency NOTIFY latencyChanged)
     Q_PROPERTY(bool testing READ testing NOTIFY latencyChanged)
     Q_PROPERTY(QString traffic READ traffic NOTIFY trafficChanged)
+    Q_PROPERTY(bool tunAvailable READ tunAvailable CONSTANT)
+    Q_PROPERTY(bool tunAuthorized READ tunAuthorized CONSTANT)
+    Q_PROPERTY(bool connecting READ connecting NOTIFY changed)
 
   public:
-    explicit DoubleProxyController(QObject* parent = nullptr);
+    enum class Mode { DoubleProxy, Tun };
+    explicit DoubleProxyController(QObject* parent = nullptr, Mode mode = Mode::DoubleProxy);
     ~DoubleProxyController() override;
 
     [[nodiscard]] bool busy() const;
@@ -36,6 +41,9 @@ class DoubleProxyController final : public QObject {
     [[nodiscard]] QStringList latency() const;
     [[nodiscard]] bool testing() const;
     [[nodiscard]] QString traffic() const;
+    [[nodiscard]] bool tunAvailable() const;
+    [[nodiscard]] bool tunAuthorized() const;
+    [[nodiscard]] bool connecting() const;
 
     Q_INVOKABLE static bool validSubscriptionLink(const QString& link);
     Q_INVOKABLE void load(const QString& link, const QString& host, int port,
@@ -53,13 +61,16 @@ class DoubleProxyController final : public QObject {
     void trafficChanged();
 
   private:
-    enum class State { Idle, Downloading, Starting, Running, Testing, Stopping };
+    enum class State { Idle, Downloading, Checking, Starting, Running, Testing, Stopping };
     void update(State state, const QString& status);
     void collectBody(QNetworkReply* reply);
     void finishDownload(QNetworkReply* reply);
     void readCoreStatus();
-    void launchCore(int nodeIndex, int localPort);
+    void launchCore(int nodeIndex, int localPort, bool tunSession = false);
+    void startCore();
     void stopCore(const QString& reason);
+    [[nodiscard]] bool hasSession() const;
+    [[nodiscard]] QString stoppedStatus() const;
     void queueTests(const QList<int>& nodes);
     void dispatchTests();
     void clearTests();
@@ -67,6 +78,7 @@ class DoubleProxyController final : public QObject {
     [[nodiscard]] QNetworkRequest coreRequest(const QString& path, int timeout) const;
 
     State state_ = State::Idle;
+    const Mode mode_;
     QString status_;
     QString stopReason_;
     Subscription subscription_;
@@ -76,10 +88,17 @@ class DoubleProxyController final : public QObject {
     bool tooLarge_ = false;
     bool downloadTimedOut_ = false;
     QProcess core_;
+    QProcess configCheck_;
+    QLockFile tunLock_;
     QTimer deadline_;
     QByteArray coreConfig_;
     QByteArray coreLine_;
     int localPort_ = 0;
+    bool tunSession_ = false;
+    bool configSent_ = false;
+#ifdef Q_OS_WIN
+    void* tunJob_ = nullptr;
+#endif
     QString activeNode_;
     quint16 controlPort_ = 0;
     QByteArray controlKey_;
