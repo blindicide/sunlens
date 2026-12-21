@@ -14,7 +14,7 @@ ctest --test-dir build/deb --output-on-failure
 bash packaging/build-deb.sh build/deb out
 ```
 
-На отдельной машине установите его через `sudo apt install ./out/sunlens_0.1.3a_amd64.deb`.
+На отдельной машине установите его через `sudo apt install ./out/sunlens_0.1.5_amd64.deb`.
 Проверьте `sunlens --version`, запуск GUI и `sudo apt remove sunlens`.
 
 **Windows x64.** Сначала соберите `sunlens.exe` по [инструкции сборки](../docs/build.md).
@@ -28,6 +28,6 @@ bash packaging/build-deb.sh build/deb out
 
 На Windows VM без Qt и Visual Studio проверьте установку, запуск GUI из меню
 «Пуск», `sing-box check` с обоими типами экспортированных профилей и удаление.
-Для установки нужен интернет: sing-box и Wintun загружаются у издателей с
-проверкой SHA-256. Установщик не меняет маршруты, не запускает TUN и не является
-проверкой VPN.
+При сборке установщика sing-box и Wintun загружаются у издателей с проверкой
+SHA-256 и включаются в `.exe`. Для установки интернет не требуется.
+Установщик не меняет маршруты, не запускает TUN и не является проверкой VPN.
