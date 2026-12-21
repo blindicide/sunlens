@@ -10,7 +10,7 @@ fi
 
 source_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 version=$(<"$source_dir/cmake/VERSION")
-[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)[a-z]?$ ]]
 mkdir -p -- "$2"
 output="$2/sunlens_${version}_amd64.deb"
 if [[ -e $output ]]; then

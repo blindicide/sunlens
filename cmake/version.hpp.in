@@ -3,5 +3,5 @@
 #include <QString>
 
 namespace sunlens {
-inline const QString Version = QStringLiteral("@PROJECT_VERSION@");
+inline const QString Version = QStringLiteral("@SUNLENS_VERSION@");
 }
