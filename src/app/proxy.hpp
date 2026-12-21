@@ -1,5 +1,7 @@
 #pragma once
 
+#include "diagnostic_log.hpp"
+
 #include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
@@ -18,7 +20,7 @@ class ProxyController final : public QObject {
     Q_PROPERTY(QString status READ status NOTIFY changed)
 
   public:
-    explicit ProxyController(QObject* parent = nullptr);
+    explicit ProxyController(QObject* parent = nullptr, DiagnosticLog* diagnostics = nullptr);
 
     [[nodiscard]] bool busy() const;
     [[nodiscard]] QString status() const;
@@ -32,8 +34,9 @@ class ProxyController final : public QObject {
     void changed();
 
   private:
-    void setStatus(const QString& status);
+    void setStatus(const QString& status, DiagnosticLog::Level level = DiagnosticLog::Normal);
 
+    DiagnosticLog* const diagnostics_;
     QPointer<QNetworkReply> reply_;
     QElapsedTimer elapsed_;
     QString status_;

@@ -3,6 +3,7 @@
 #include "tun_platform.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -36,29 +37,48 @@ QString tunLockPath() {
 #endif
 }
 
-QString coreExecutable(bool tunSession) {
+QString bundledCore() {
 #ifdef Q_OS_WIN
     const auto name = u"sing-box.exe"_s;
 #else
     const auto name = u"sing-box"_s;
 #endif
-    const auto bundled = QCoreApplication::applicationDirPath() + u"/cores/sing-box/"_s + name;
-    if (QFileInfo(bundled).isExecutable())
+    const QDir appDir(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_LINUX
+    const auto installed = QDir::cleanPath(appDir.filePath(u"../lib/sunlens/cores/sing-box/"_s + name));
+    if (QFileInfo(installed).isExecutable())
+        return installed;
+#endif
+    const auto portable = appDir.filePath(u"cores/sing-box/"_s + name);
+    return QFileInfo(portable).isExecutable() ? portable : QString{};
+}
+
+QString coreExecutable(bool tunSession) {
+    const auto bundled = bundledCore();
+    if (!bundled.isEmpty())
         return bundled;
 #ifdef Q_OS_WIN
-    // An elevated TUN session must use the installed core, not a PATH match.
-    if (tunSession)
-        return {};
+    return tunSession ? QString{} : QStandardPaths::findExecutable(u"sing-box.exe"_s);
 #else
     if (tunSession)
-        return QStandardPaths::findExecutable(name, {u"/usr/local/bin"_s, u"/usr/bin"_s});
+        return QStandardPaths::findExecutable(u"sing-box"_s, {u"/usr/local/bin"_s, u"/usr/bin"_s});
+    return QStandardPaths::findExecutable(u"sing-box"_s);
 #endif
-    return QStandardPaths::findExecutable(name);
+}
+
+void configureCoreProcess(QProcess& process, const QString& executable) {
+    process.setProgram(executable);
+#ifdef Q_OS_LINUX
+    auto environment = QProcessEnvironment::systemEnvironment();
+    if (executable == bundledCore())
+        environment.insert(u"LD_LIBRARY_PATH"_s, QFileInfo(executable).absolutePath());
+    process.setProcessEnvironment(environment);
+#endif
 }
 
 QByteArray makeCoreConfig(const Subscription& subscription, int nodeIndex, const QNetworkProxy& proxy,
                           int localPort, bool tunSession, quint16 controlPort,
-                          const QByteArray& controlKey) {
+                          const QByteArray& controlKey, bool debug) {
     QJsonArray outbounds;
     const bool doubleProxy = proxy.type() == QNetworkProxy::HttpProxy;
     if (doubleProxy)
@@ -109,7 +129,7 @@ QByteArray makeCoreConfig(const Subscription& subscription, int nodeIndex, const
                               {u"secret"_s, QString::fromLatin1(controlKey)},
                               {u"access_control_allow_origin"_s, QJsonArray{u"http://127.0.0.1"_s}}};
     return QJsonDocument(QJsonObject{
-                             {u"log"_s, QJsonObject{{u"level"_s, u"info"_s}}},
+                             {u"log"_s, QJsonObject{{u"level"_s, debug ? u"debug"_s : u"info"_s}}},
                              {u"dns"_s, dns},
                              {u"inbounds"_s, inbounds},
                              {u"outbounds"_s, outbounds},
@@ -121,13 +141,15 @@ QByteArray makeCoreConfig(const Subscription& subscription, int nodeIndex, const
 
 } // namespace
 
-DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode)
-    : QObject(parent), mode_(mode), tunLock_(tunLockPath()) {
+DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode, DiagnosticLog* diagnostics)
+    : QObject(parent), mode_(mode), diagnostics_(diagnostics), tunLock_(tunLockPath()) {
     if (mode_ == Mode::Tun)
         prepareTunProcess(core_);
     tunLock_.setStaleLockTime(0);
     configCheck_.setStandardOutputFile(QProcess::nullDevice());
-    configCheck_.setStandardErrorFile(QProcess::nullDevice());
+    connect(&configCheck_, &QProcess::readyReadStandardError, this, [this] {
+        checkLine_ = (checkLine_ + configCheck_.readAllStandardError()).right(4096);
+    });
     connect(&configCheck_, &QProcess::started, this, [this] {
         if (configCheck_.write(coreConfig_) != coreConfig_.size())
             configCheck_.kill();
@@ -135,21 +157,26 @@ DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode)
     });
     connect(&configCheck_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exit) {
         deadline_.stop();
+        inspectCoreLine(checkLine_ + configCheck_.readAllStandardError());
+        checkLine_.clear();
+        log(DiagnosticLog::Debug, tr("sing-box check: код выхода %1.").arg(code));
         if (state_ == State::Checking && exit == QProcess::NormalExit && code == 0) {
             startCore();
             return;
         }
         coreConfig_.clear();
         tunLock_.unlock();
-        update(State::Idle, state_ == State::Stopping ? stopReason_
-                                                     : tr("sing-box отклонил конфигурацию TUN."));
+        update(State::Idle, state_ == State::Stopping ? stopReason_ :
+                   startupError(tr("sing-box отклонил конфигурацию TUN. Требуется sing-box 1.14.5.")),
+               DiagnosticLog::Minimal);
     });
     connect(&configCheck_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             deadline_.stop();
             coreConfig_.clear();
             tunLock_.unlock();
-            update(State::Idle, tr("Не удалось запустить проверку конфигурации sing-box."));
+            update(State::Idle, tr("Не удалось запустить %1: %2")
+                       .arg(configCheck_.program(), configCheck_.errorString()), DiagnosticLog::Minimal);
         }
     });
     controlNetwork_.setProxy(QNetworkProxy::NoProxy);
@@ -161,9 +188,13 @@ DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode)
             downloadTimedOut_ = true;
             reply_->abort();
         } else if (state_ == State::Checking) {
-            stopCore(tr("Время проверки конфигурации TUN истекло."));
+            const auto reason = tr("Время проверки конфигурации TUN истекло.");
+            log(DiagnosticLog::Minimal, reason);
+            stopCore(reason);
         } else if (state_ == State::Starting) {
-            stopCore(tr("sing-box не успел запуститься."));
+            const auto reason = startupError(tr("sing-box не запустился за %1 с.").arg(StartupTimeout / 1000));
+            log(DiagnosticLog::Minimal, reason);
+            stopCore(reason);
         } else if (state_ == State::Stopping) {
             stopReason_ = tr("Ядро не остановилось штатно. Проверьте системное подключение.");
             core_.kill();
@@ -201,11 +232,16 @@ DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode)
             if (tunSession_)
                 tunLock_.unlock();
             clearTests();
-            update(State::Idle, state_ == State::Stopping ? stopReason_
-                                                           : tr("Не удалось запустить sing-box."));
+            update(State::Idle, state_ == State::Stopping ? stopReason_ :
+                       tr("Не удалось запустить %1: %2").arg(core_.program(), core_.errorString()),
+                   DiagnosticLog::Minimal);
         }
     });
     connect(&core_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exit) {
+        readCoreStatus();
+        inspectCoreLine(coreLine_);
+        log(DiagnosticLog::Debug, tr("sing-box run: код выхода %1, состояние процесса %2.")
+                .arg(code).arg(static_cast<int>(exit)));
 #ifdef Q_OS_WIN
         releaseTunProcess(tunJob_);
         tunJob_ = nullptr;
@@ -225,9 +261,11 @@ DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode)
             reason = stopReason_;
             if (tunSession_ && configSent_ && (exit != QProcess::NormalExit || code != 0))
                 reason = tr("Ядро TUN завершилось аварийно. Проверьте системное подключение.");
-        } else if (state_ == State::Starting)
-            reason = tunSession_ ? tr("Не удалось запустить TUN. Проверьте права, версию sing-box и другие VPN.")
-                                 : tr("sing-box не запустился. Проверьте версию ядра и доступность порта.");
+        } else if (state_ == State::Starting) {
+            reason = startupError(tunSession_
+                ? tr("Не удалось запустить TUN (код %1). Проверьте права и отключите другие VPN.").arg(code)
+                : tr("sing-box завершился при запуске (код %1). Проверьте версию ядра и локальный порт.").arg(code));
+        }
         if (hasSession() && trafficAvailable_) {
             const QLocale locale;
             trafficStatus_ = tr("За сеанс: ↓ %1 / ↑ %2")
@@ -235,7 +273,8 @@ DoubleProxyController::DoubleProxyController(QObject* parent, Mode mode)
                                       locale.formattedDataSize(upTotal_));
             emit trafficChanged();
         }
-        update(State::Idle, reason);
+        update(State::Idle, reason, state_ == State::Stopping && exit == QProcess::NormalExit && code == 0
+                                       ? DiagnosticLog::Normal : DiagnosticLog::Minimal);
     });
 }
 
@@ -273,6 +312,31 @@ bool DoubleProxyController::connecting() const {
     return tunSession_ && (state_ == State::Checking || state_ == State::Starting);
 }
 bool DoubleProxyController::hasSession() const { return tunSession_ || localPort_; }
+bool DoubleProxyController::checkBundledCore() {
+    const auto executable = bundledCore();
+    if (executable.isEmpty()) {
+        qWarning("Bundled sing-box was not found. Reinstall SUNLENS from its release package.");
+        return false;
+    }
+    QProcess process;
+    configureCoreProcess(process, executable);
+    process.setArguments({u"version"_s});
+    process.start(QProcess::ReadOnly);
+    if (!process.waitForFinished(5000)) {
+        qWarning().noquote() << "Unable to run" << executable << ':' << process.errorString();
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(1000);
+        }
+        return false;
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 ||
+        !process.readAllStandardOutput().contains("sing-box version 1.14.5")) {
+        qWarning().noquote() << executable << "did not report sing-box 1.14.5; exit code:" << process.exitCode();
+        return false;
+    }
+    return true;
+}
 QString DoubleProxyController::stoppedStatus() const {
     return tunSession_ ? tr("TUN отключён.") : tr("Локальный прокси остановлен.");
 }
@@ -284,9 +348,15 @@ QStringList DoubleProxyController::nodes() const {
     return names;
 }
 
-void DoubleProxyController::update(State state, const QString& status) {
+void DoubleProxyController::log(DiagnosticLog::Level level, const QString& message) const {
+    if (diagnostics_)
+        diagnostics_->record(level, mode_ == Mode::Tun ? u"TUN"_s : tr("Двойной прокси"), message);
+}
+
+void DoubleProxyController::update(State state, const QString& status, DiagnosticLog::Level level) {
     state_ = state;
     status_ = status;
+    log(level, state == State::Running ? tr("Соединение запущено.") : status);
     if (state == State::Idle && hasSession() && !trafficAvailable_ && !trafficStatus_.isEmpty()) {
         trafficStatus_.clear();
         emit trafficChanged();
@@ -319,14 +389,14 @@ void DoubleProxyController::load(const QString& link, const QString& host, int p
     upstream_ = {};
     const QUrl url(link.trimmed(), QUrl::StrictMode);
     if (!validSubscriptionLink(link)) {
-        update(State::Idle, tr("Введите HTTPS-ссылку на подписку."));
+        update(State::Idle, tr("Введите HTTPS-ссылку на подписку."), DiagnosticLog::Minimal);
         return;
     }
     if (mode_ == Mode::DoubleProxy) {
         const auto normalized = normalizedProxyHost(host);
         if (normalized.isEmpty() || port < 1 || port > 65535 ||
             (username.isEmpty() && !password.isEmpty())) {
-            update(State::Idle, tr("Проверьте адрес, порт и данные входа HTTP-прокси."));
+            update(State::Idle, tr("Проверьте адрес, порт и данные входа HTTP-прокси."), DiagnosticLog::Minimal);
             return;
         }
         upstream_ = QNetworkProxy(QNetworkProxy::HttpProxy, normalized, static_cast<quint16>(port),
@@ -336,7 +406,8 @@ void DoubleProxyController::load(const QString& link, const QString& host, int p
     }
     const auto request = subscriptionRequest(url);
     if (request.rawHeader("X-HWID").isEmpty()) {
-        update(State::Idle, tr("Не удалось получить постоянный идентификатор устройства (HWID)."));
+        update(State::Idle, tr("Не удалось получить постоянный идентификатор устройства (HWID)."),
+               DiagnosticLog::Minimal);
         return;
     }
     auto* network = new QNetworkAccessManager(this);
@@ -372,6 +443,8 @@ void DoubleProxyController::finishDownload(QNetworkReply* reply) {
     collectBody(reply);
     reply_.clear();
     const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    log(DiagnosticLog::Debug, tr("Загрузка подписки: HTTP %1, код Qt Network %2.")
+            .arg(code).arg(static_cast<int>(reply->error())));
     QString status;
     if (tooLarge_)
         status = tr("Подписка превышает 2 МиБ.");
@@ -403,7 +476,7 @@ void DoubleProxyController::finishDownload(QNetworkReply* reply) {
     if (subscription_.nodes.isEmpty())
         upstream_ = {};
     emit nodesChanged();
-    update(State::Idle, status);
+    update(State::Idle, status, subscription_.nodes.isEmpty() ? DiagnosticLog::Minimal : DiagnosticLog::Normal);
 }
 
 void DoubleProxyController::start(int nodeIndex, int localPort) {
@@ -411,14 +484,21 @@ void DoubleProxyController::start(int nodeIndex, int localPort) {
         return;
     if (mode_ == Mode::Tun) {
         if (!tunAvailable() || !tunAuthorized()) {
-            update(State::Idle, tr("Для запуска TUN нужны права администратора."));
+            update(State::Idle, tr("Для запуска TUN нужны права администратора."), DiagnosticLog::Minimal);
             return;
         }
+#ifdef Q_OS_LINUX
+        if (!QFileInfo::exists(u"/dev/net/tun"_s)) {
+            update(State::Idle, tr("Нет /dev/net/tun. Включите модуль ядра командой sudo modprobe tun "
+                                   "или предоставьте контейнеру устройство TUN."), DiagnosticLog::Minimal);
+            return;
+        }
+#endif
         launchCore(nodeIndex, 0, true);
         return;
     }
     if (localPort < 1 || localPort > 65535) {
-        update(State::Idle, tr("Введите локальный порт от 1 до 65535."));
+        update(State::Idle, tr("Введите локальный порт от 1 до 65535."), DiagnosticLog::Minimal);
         return;
     }
     launchCore(nodeIndex, localPort);
@@ -428,28 +508,35 @@ void DoubleProxyController::launchCore(int nodeIndex, int localPort, bool tunSes
     const auto executable = coreExecutable(tunSession);
     if (executable.isEmpty()) {
         clearTests();
-        update(State::Idle,
-               tunSession ? tr("Не найден установленный sing-box для TUN.")
-                          : tr("sing-box не найден. Добавьте его в PATH или в cores/sing-box рядом с SUNLENS."));
+#ifdef Q_OS_WIN
+        const auto hint = tr("Не найден sing-box.exe. Переустановите SUNLENS официальным установщиком x64.");
+#else
+        const auto hint = tr("Не найден sing-box. Установите официальный пакет SUNLENS .deb с ядром "
+                             "или установите sing-box 1.14.5 в /usr/local/bin или /usr/bin.");
+#endif
+        update(State::Idle, hint, DiagnosticLog::Minimal);
         return;
     }
     QTcpServer portPicker;
     if (!portPicker.listen(QHostAddress::LocalHost)) {
         clearTests();
-        update(State::Idle, tr("Не удалось выделить локальный порт управления."));
+        update(State::Idle, tr("Не удалось выделить порт управления на 127.0.0.1: %1")
+                   .arg(portPicker.errorString()), DiagnosticLog::Minimal);
         return;
     }
     // Keep the first reservation open while choosing again if it matches the mixed port.
     QTcpServer alternatePort;
     if (portPicker.serverPort() == localPort && !alternatePort.listen(QHostAddress::LocalHost)) {
         clearTests();
-        update(State::Idle, tr("Не удалось выделить локальный порт управления."));
+        update(State::Idle, tr("Не удалось выделить запасной порт управления на 127.0.0.1: %1")
+                   .arg(alternatePort.errorString()), DiagnosticLog::Minimal);
         return;
     }
     if (tunSession && !tunLock_.tryLock()) {
         update(State::Idle, tunLock_.error() == QLockFile::LockFailedError
                                 ? tr("TUN уже запущен в другом окне SUNLENS.")
-                                : tr("Не удалось заблокировать повторный запуск TUN."));
+                                : tr("Не удалось заблокировать повторный запуск TUN: %1").arg(tunLockPath()),
+               DiagnosticLog::Minimal);
         return;
     }
     controlPort_ = alternatePort.isListening() ? alternatePort.serverPort() : portPicker.serverPort();
@@ -466,16 +553,23 @@ void DoubleProxyController::launchCore(int nodeIndex, int localPort, bool tunSes
         emit trafficChanged();
     }
     coreLine_.clear();
+    checkLine_.clear();
+    coreErrorHint_.clear();
+    log(DiagnosticLog::Debug, tr("Ядро: %1; локальный порт управления: %2.").arg(executable).arg(controlPort_));
     coreConfig_ = makeCoreConfig(subscription_, nodeIndex, upstream_, localPort_, tunSession_,
-                                 controlPort_, controlKey_);
-    core_.setProgram(executable);
+                                 controlPort_, controlKey_,
+                                 diagnostics_ && diagnostics_->level() == DiagnosticLog::Debug);
+    configureCoreProcess(core_, executable);
     portPicker.close();
     alternatePort.close();
     if (tunSession_) {
         deadline_.start(StartupTimeout);
         state_ = State::Checking;
         status_ = tr("Проверяем конфигурацию TUN…");
-        configCheck_.start(executable, {u"check"_s, u"--disable-color"_s, u"-c"_s, u"stdin"_s});
+        log(DiagnosticLog::Normal, status_);
+        configureCoreProcess(configCheck_, executable);
+        configCheck_.setArguments({u"check"_s, u"--disable-color"_s, u"-c"_s, u"stdin"_s});
+        configCheck_.start();
         if (state_ == State::Checking)
             emit changed();
     } else {
@@ -491,6 +585,7 @@ void DoubleProxyController::startCore() {
     core_.setArguments({u"run"_s, u"--disable-color"_s, u"-c"_s, u"stdin"_s});
     state_ = State::Starting;
     status_ = message;
+    log(DiagnosticLog::Normal, status_);
     core_.start();
     if (state_ == State::Starting)
         emit changed();
@@ -498,15 +593,16 @@ void DoubleProxyController::startCore() {
 
 void DoubleProxyController::readCoreStatus() {
     const auto data = core_.readAllStandardError();
-    if (state_ != State::Starting)
+    if (data.isEmpty())
         return;
     coreLine_ += data;
     const auto lines = coreLine_.split('\n');
     coreLine_ = lines.constLast().right(4096);
     for (qsizetype i = 0; i + 1 < lines.size(); ++i) {
-        if (lines.at(i).contains(" sing-box started (")) {
+        inspectCoreLine(lines.at(i));
+        if (state_ == State::Starting && core_.state() == QProcess::Running &&
+            lines.at(i).contains(" sing-box started (")) {
             deadline_.stop();
-            coreLine_.clear();
             if (hasSession()) {
                 trafficClock_.start();
                 trafficTimer_.start();
@@ -519,9 +615,44 @@ void DoubleProxyController::readCoreStatus() {
                 update(State::Testing, tr("Проверяем задержку узлов…"));
                 dispatchTests();
             }
-            return;
         }
     }
+}
+
+void DoubleProxyController::inspectCoreLine(const QByteArray& line) {
+    const auto text = line.toLower();
+    // Core output can contain subscription credentials, target addresses or config fragments.
+    // Translate known failures; never copy raw stderr into diagnostics.
+    QString hint;
+    if (text.contains("address already in use")) {
+        hint = localPort_ ? tr("Локальный порт %1 или порт управления уже занят.").arg(localPort_)
+                          : tr("Порт управления уже занят. Повторите подключение.");
+    } else if (text.contains("permission denied") || text.contains("operation not permitted") ||
+               text.contains("access is denied") || text.contains("requires elevation")) {
+        hint = tr("ОС отказала в доступе. Проверьте права администратора и доступ к устройству TUN.");
+    } else if (text.contains("wintun.dll") || text.contains("libcronet")) {
+        hint = tr("Не удалось загрузить библиотеку ядра (Wintun или Cronet). Переустановите SUNLENS.");
+    } else if (text.contains("unknown field") || text.contains("unknown outbound type")) {
+        hint = tr("Ядро не поддерживает поле или тип узла. Проверьте, что используется sing-box 1.14.5.");
+    } else if (text.contains("connection refused")) {
+        hint = tr("Удалённый сервер отклонил соединение. Проверьте узел и его порт.");
+    } else if (text.contains("no such host") || text.contains("name resolution")) {
+        hint = tr("Не удалось разрешить сетевое имя. Проверьте подключение и доступность DNS.");
+    } else if (text.contains("certificate") && (text.contains("x509") || text.contains("tls"))) {
+        hint = tr("Ошибка доверия сертификату TLS. Проверьте время системы и настройки узла.");
+    } else if (text.contains("missing default interface") || text.contains("network is unreachable")) {
+        hint = tr("Нет доступного маршрута. Проверьте интернет-подключение и другие VPN.");
+    }
+    if (!hint.isEmpty() && hint != coreErrorHint_) {
+        coreErrorHint_ = hint;
+        log(DiagnosticLog::Minimal, hint);
+    } else if (hint.isEmpty() && (line.startsWith("ERROR") || line.startsWith("FATAL"))) {
+        log(DiagnosticLog::Debug, tr("Ядро сообщило об ошибке без распознанной причины."));
+    }
+}
+
+QString DoubleProxyController::startupError(const QString& fallback) const {
+    return coreErrorHint_.isEmpty() ? fallback : fallback + u"\n"_s + coreErrorHint_;
 }
 
 void DoubleProxyController::stopCore(const QString& reason) {
@@ -645,6 +776,8 @@ void DoubleProxyController::dispatchTests() {
                 return;
             --activeTests_;
             const auto delay = QJsonDocument::fromJson(reply->readAll()).object().value(u"delay"_s).toInt();
+            log(DiagnosticLog::Debug, tr("Проверка узла №%1: %2 мс, код Qt Network %3.")
+                    .arg(index + 1).arg(delay).arg(static_cast<int>(reply->error())));
             latency_[index] = reply->error() == QNetworkReply::NoError && delay > 0
                                   ? tr("%1 мс").arg(delay) : tr("Нет ответа");
             emit latencyChanged();

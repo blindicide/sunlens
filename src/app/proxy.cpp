@@ -80,14 +80,17 @@ QByteArray tunConfig(const QString& protocol, const QString& host, int port) {
         .toJson();
 }
 
-ProxyController::ProxyController(QObject* parent) : QObject(parent) {}
+ProxyController::ProxyController(QObject* parent, DiagnosticLog* diagnostics)
+    : QObject(parent), diagnostics_(diagnostics) {}
 
 bool ProxyController::busy() const { return !reply_.isNull(); }
 
 QString ProxyController::status() const { return status_; }
 
-void ProxyController::setStatus(const QString& status) {
+void ProxyController::setStatus(const QString& status, DiagnosticLog::Level level) {
     status_ = status;
+    if (diagnostics_)
+        diagnostics_->record(level, tr("Прокси"), status);
     emit changed();
 }
 
@@ -97,16 +100,16 @@ void ProxyController::test(const QString& protocol, const QString& host, int por
         return;
     const auto normalized = normalizedProxyHost(host);
     if (!validEndpoint(protocol, normalized, port)) {
-        setStatus(tr("Введите адрес прокси и порт от 1 до 65535."));
+        setStatus(tr("Введите адрес прокси и порт от 1 до 65535."), DiagnosticLog::Minimal);
         return;
     }
     if (!password.isEmpty() && username.isEmpty()) {
-        setStatus(tr("Для пароля требуется имя пользователя."));
+        setStatus(tr("Для пароля требуется имя пользователя."), DiagnosticLog::Minimal);
         return;
     }
     if (protocol == u"socks5" &&
         (username.toUtf8().size() > 255 || password.toUtf8().size() > 255)) {
-        setStatus(tr("Имя пользователя и пароль SOCKS5 должны быть не длиннее 255 байт."));
+        setStatus(tr("Имя пользователя и пароль SOCKS5 должны быть не длиннее 255 байт."), DiagnosticLog::Minimal);
         return;
     }
 
@@ -133,8 +136,12 @@ void ProxyController::test(const QString& protocol, const QString& host, int por
     connect(reply, &QNetworkReply::finished, this, [this, network, reply, timeout] {
         timeout->stop();
         const auto code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool ok = reply->error() == QNetworkReply::NoError && code == 204;
+        if (diagnostics_)
+            diagnostics_->record(DiagnosticLog::Debug, tr("Прокси"),
+                tr("Проверка HTTPS: HTTP %1, код Qt Network %2.").arg(code).arg(static_cast<int>(reply->error())));
         QString result;
-        if (reply->error() == QNetworkReply::NoError && code == 204)
+        if (ok)
             result = tr("HTTPS через прокси работает (%1 мс).").arg(elapsed_.elapsed());
         else if (reply->property("sunlensTimedOut").toBool())
             result = tr("Время ожидания ответа истекло.");
@@ -149,7 +156,7 @@ void ProxyController::test(const QString& protocol, const QString& host, int por
 
         reply_.clear();
         network->deleteLater();
-        setStatus(result);
+        setStatus(result, ok ? DiagnosticLog::Normal : DiagnosticLog::Minimal);
     });
     timeout->start(10000);
     setStatus(tr("Проверяем HTTPS через прокси…"));
@@ -161,17 +168,17 @@ void ProxyController::exportTun(const QUrl& file, const QString& protocol, const
         return;
     const auto json = tunConfig(protocol, host, port);
     if (json.isEmpty()) {
-        setStatus(tr("Для экспорта нужен IP-адрес прокси и порт от 1 до 65535."));
+        setStatus(tr("Для экспорта нужен IP-адрес прокси и порт от 1 до 65535."), DiagnosticLog::Minimal);
         return;
     }
     if (!file.isLocalFile()) {
-        setStatus(tr("Выберите локальный файл JSON."));
+        setStatus(tr("Выберите локальный файл JSON."), DiagnosticLog::Minimal);
         return;
     }
     QSaveFile output(file.toLocalFile());
     if (!output.open(QIODevice::WriteOnly) || output.write(json) != json.size() ||
         !output.commit()) {
-        setStatus(tr("Не удалось сохранить конфигурацию."));
+        setStatus(tr("Не удалось сохранить конфигурацию."), DiagnosticLog::Minimal);
         return;
     }
     setStatus(tr("Конфигурация сохранена без учётных данных. TUN не запущен."));

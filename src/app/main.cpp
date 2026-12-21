@@ -1,4 +1,5 @@
 #include "double_proxy.hpp"
+#include "diagnostic_log.hpp"
 #include "proxy.hpp"
 #include "saved_profiles.hpp"
 #include "sunlens/version.hpp"
@@ -59,11 +60,16 @@ int main(int argc, char* argv[]) {
     parser.addVersionOption();
     parser.addOption({QStringLiteral("smoke-test"),
                       QStringLiteral("Проверить загрузку интерфейса без изменения сети.")});
+    parser.addOption({QStringLiteral("check-core"),
+                      QStringLiteral("Проверить запуск комплектного sing-box без изменения сети.")});
     parser.process(app);
+    if (parser.isSet(QStringLiteral("check-core")))
+        return sunlens::DoubleProxyController::checkBundledCore() ? 0 : 1;
     QQuickStyle::setStyle(QStringLiteral("Fusion"));
-    sunlens::ProxyController proxy;
-    sunlens::DoubleProxyController doubleProxy;
-    sunlens::DoubleProxyController tun(nullptr, sunlens::DoubleProxyController::Mode::Tun);
+    sunlens::DiagnosticLog diagnostics;
+    sunlens::ProxyController proxy(nullptr, &diagnostics);
+    sunlens::DoubleProxyController doubleProxy(nullptr, sunlens::DoubleProxyController::Mode::DoubleProxy, &diagnostics);
+    sunlens::DoubleProxyController tun(nullptr, sunlens::DoubleProxyController::Mode::Tun, &diagnostics);
     sunlens::SavedProfiles savedProfiles;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("appVersion"), sunlens::Version);
@@ -71,6 +77,7 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("doubleProxyController"), &doubleProxy);
     engine.rootContext()->setContextProperty(QStringLiteral("tunController"), &tun);
     engine.rootContext()->setContextProperty(QStringLiteral("savedProfiles"), &savedProfiles);
+    engine.rootContext()->setContextProperty(QStringLiteral("diagnosticLog"), &diagnostics);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Sunlens/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -102,10 +109,18 @@ int main(int argc, char* argv[]) {
                         return;
                     }
                     tabs->setProperty("currentIndex", 2);
-                    QTimer::singleShot(100, window, [window, port] {
+                    QTimer::singleShot(100, window, [window, port, tabs] {
                         const auto* connect = window->findChild<QQuickItem*>(QStringLiteral("nodeConnectButton"));
-                        QCoreApplication::exit(checkWindow(*window, true) && !port->isVisible() &&
-                                               connect && connect->isVisible() ? 0 : 1);
+                        if (!checkWindow(*window, true) || port->isVisible() || !connect || !connect->isVisible()) {
+                            QCoreApplication::exit(1);
+                            return;
+                        }
+                        tabs->setProperty("currentIndex", 3);
+                        QTimer::singleShot(100, window, [window] {
+                            const auto* level = window->findChild<QQuickItem*>(QStringLiteral("diagnosticLevel"));
+                            QCoreApplication::exit(level && level->isVisible() &&
+                                                   level->property("count").toInt() == 3 ? 0 : 1);
+                        });
                     });
                 });
             });

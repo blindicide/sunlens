@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diagnostic_log.hpp"
 #include "subscription.hpp"
 
 #include <QElapsedTimer>
@@ -31,7 +32,8 @@ class DoubleProxyController final : public QObject {
 
   public:
     enum class Mode { DoubleProxy, Tun };
-    explicit DoubleProxyController(QObject* parent = nullptr, Mode mode = Mode::DoubleProxy);
+    explicit DoubleProxyController(QObject* parent = nullptr, Mode mode = Mode::DoubleProxy,
+                                   DiagnosticLog* diagnostics = nullptr);
     ~DoubleProxyController() override;
 
     [[nodiscard]] bool busy() const;
@@ -44,6 +46,7 @@ class DoubleProxyController final : public QObject {
     [[nodiscard]] bool tunAvailable() const;
     [[nodiscard]] bool tunAuthorized() const;
     [[nodiscard]] bool connecting() const;
+    [[nodiscard]] static bool checkBundledCore();
 
     Q_INVOKABLE static bool validSubscriptionLink(const QString& link);
     Q_INVOKABLE void load(const QString& link, const QString& host, int port,
@@ -62,7 +65,10 @@ class DoubleProxyController final : public QObject {
 
   private:
     enum class State { Idle, Downloading, Checking, Starting, Running, Testing, Stopping };
-    void update(State state, const QString& status);
+    void update(State state, const QString& status, DiagnosticLog::Level level = DiagnosticLog::Normal);
+    void log(DiagnosticLog::Level level, const QString& message) const;
+    void inspectCoreLine(const QByteArray& line);
+    QString startupError(const QString& fallback) const;
     void collectBody(QNetworkReply* reply);
     void finishDownload(QNetworkReply* reply);
     void readCoreStatus();
@@ -79,6 +85,7 @@ class DoubleProxyController final : public QObject {
 
     State state_ = State::Idle;
     const Mode mode_;
+    DiagnosticLog* const diagnostics_;
     QString status_;
     QString stopReason_;
     Subscription subscription_;
@@ -93,6 +100,8 @@ class DoubleProxyController final : public QObject {
     QTimer deadline_;
     QByteArray coreConfig_;
     QByteArray coreLine_;
+    QByteArray checkLine_;
+    QString coreErrorHint_;
     int localPort_ = 0;
     bool tunSession_ = false;
     bool configSent_ = false;

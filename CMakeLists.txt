@@ -20,6 +20,7 @@ qt_standard_project_setup()
 configure_file(cmake/version.hpp.in generated/sunlens/version.hpp @ONLY)
 
 add_library(sunlens_proxy STATIC
+    src/app/diagnostic_log.cpp src/app/diagnostic_log.hpp
     src/app/proxy.cpp src/app/proxy.hpp
     src/app/double_proxy.cpp src/app/double_proxy.hpp
     src/app/saved_profiles.cpp src/app/saved_profiles.hpp

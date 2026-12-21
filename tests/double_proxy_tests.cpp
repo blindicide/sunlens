@@ -73,7 +73,8 @@ bool fetchRequiresProxy() {
     });
 
     QEventLoop loop;
-    sunlens::DoubleProxyController proxy;
+    sunlens::DiagnosticLog diagnostics;
+    sunlens::DoubleProxyController proxy(nullptr, sunlens::DoubleProxyController::Mode::DoubleProxy, &diagnostics);
     bool finished = false;
     QObject::connect(&proxy, &sunlens::DoubleProxyController::changed, &loop, [&] {
         if (!proxy.busy()) {
@@ -86,7 +87,34 @@ bool fetchRequiresProxy() {
                {}, {});
     if (!finished)
         loop.exec();
-    return finished && sawConnect && proxy.nodes().isEmpty() && !proxy.running();
+    return finished && sawConnect && proxy.nodes().isEmpty() && !proxy.running() &&
+           diagnostics.text().contains(proxy.status()) &&
+           !diagnostics.text().contains(u"test-token") && !diagnostics.text().contains(u"Qt Network");
+}
+
+bool filtersDiagnosticLevels() {
+    using Log = sunlens::DiagnosticLog;
+    Log log;
+    if (log.level() != Log::Minimal)
+        return false;
+    const auto source = u"fixture"_s;
+    log.record(Log::Normal, source, u"normal event"_s);
+    log.record(Log::Debug, source, u"debug event"_s);
+    log.record(Log::Minimal, source, u"failure"_s);
+    if (!log.text().contains(u"failure") || log.text().contains(u"event"))
+        return false;
+    log.setLevel(Log::Normal);
+    log.record(Log::Normal, source, u"normal event"_s);
+    log.record(Log::Debug, source, u"debug event"_s);
+    if (!log.text().contains(u"normal event") || log.text().contains(u"debug event"))
+        return false;
+    log.setLevel(Log::Debug);
+    log.record(Log::Debug, source, u"debug event"_s);
+    const Log restored;
+    if (!log.text().contains(u"debug event") || restored.level() != Log::Debug || !restored.text().isEmpty())
+        return false;
+    log.clear();
+    return log.text().isEmpty();
 }
 
 } // namespace
@@ -102,7 +130,8 @@ int main(int argc, char* argv[]) {
     const bool hwid = subscriptionIdentifiesDevice();
     const bool parsing = parsesSubscription();
     const bool connect = fetchRequiresProxy();
+    const bool logging = filtersDiagnosticLevels();
     std::cout << "subscription HWID=" << hwid << " parsing=" << parsing
-              << " upstream CONNECT=" << connect << '\n';
-    return hwid && parsing && connect ? 0 : 1;
+              << " upstream CONNECT=" << connect << " diagnostics=" << logging << '\n';
+    return hwid && parsing && connect && logging ? 0 : 1;
 }

@@ -587,17 +587,46 @@ ApplicationWindow {
                         }
                     }
                 }
-                ScrollView {
-                    clip: true
-                    TextArea {
-                        readOnly: true
-                        wrapMode: TextEdit.Wrap
-                        text: "SUNLENS " + appVersion
-                              + "\nTUN: sing-box, Windows и Linux; нужны права администратора"
-                              + "\nАвтоподключение и Xray: не реализованы"
-                              + "\nСчётчики трафика: сеансы TUN и двойного прокси"
-                              + "\nКритерии выпуска v1.0.0 не выполнены."
-                        Accessible.name: "Состояние компонентов"
+                ColumnLayout {
+                    RowLayout {
+                        Label { text: "Журнал" }
+                        ComboBox {
+                            objectName: "diagnosticLevel"
+                            Accessible.name: "Уровень журнала"
+                            model: ["Минимальный", "Обычный", "Отладочный"]
+                            currentIndex: diagnosticLog.level
+                            onActivated: index => diagnosticLog.level = index
+                        }
+                        Button {
+                            text: "Копировать"
+                            enabled: diagnosticLog.text.length > 0
+                            onClicked: {
+                                logText.selectAll()
+                                logText.copy()
+                                logText.deselect()
+                            }
+                        }
+                        Button { text: "Очистить"; onClicked: diagnosticLog.clear() }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Журнал остаётся в памяти приложения. Для диагностики повторите действие после смены уровня."
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        TextArea {
+                            id: logText
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            textFormat: TextEdit.PlainText
+                            text: diagnosticLog.text
+                            placeholderText: "Нет событий"
+                            Accessible.name: "Журнал диагностики"
+                        }
                     }
                 }
             }
