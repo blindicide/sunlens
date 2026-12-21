@@ -9,8 +9,8 @@ OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\Sunlens"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
-Icon "${__FILEDIR__}/../assets/sunlens.ico"
-UninstallIcon "${__FILEDIR__}/../assets/sunlens.ico"
+Icon "${__FILEDIR__}\..\assets\sunlens.ico"
+UninstallIcon "${__FILEDIR__}\..\assets\sunlens.ico"
 
 Page instfiles
 UninstPage uninstConfirm
@@ -46,7 +46,7 @@ Section "SUNLENS"
     SetOutPath "$INSTDIR\app"
     StrCpy $1 "Could not extract the application and its bundled components."
     ClearErrors
-    File /r "${STAGE}/*"
+    File /r "${STAGE}\*"
     IfErrors setupFailed
     WriteUninstaller "$INSTDIR\uninstall.exe"
     CreateShortCut "$SMPROGRAMS\SUNLENS.lnk" "$INSTDIR\app\sunlens.exe" "" "$INSTDIR\app\sunlens.exe" 0
