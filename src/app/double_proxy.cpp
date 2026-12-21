@@ -154,17 +154,15 @@ void DoubleProxyController::load(const QString& link, const QString& host, int p
         update(State::Idle, tr("Проверьте адрес, порт и данные входа HTTP-прокси."));
         return;
     }
+    const auto request = subscriptionRequest(url);
+    if (request.rawHeader("X-HWID").isEmpty()) {
+        update(State::Idle, tr("Не удалось получить постоянный идентификатор устройства (HWID)."));
+        return;
+    }
     upstream_ = QNetworkProxy(QNetworkProxy::HttpProxy, normalized, static_cast<quint16>(port),
                               username, password);
     auto* network = new QNetworkAccessManager(this);
     network->setProxy(upstream_);
-    QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
-    request.setMaximumRedirectsAllowed(5);
-    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    request.setHeader(QNetworkRequest::UserAgentHeader, u"SUNLENS"_s);
     body_.clear();
     tooLarge_ = false;
     downloadTimedOut_ = false;
@@ -202,6 +200,8 @@ void DoubleProxyController::finishDownload(QNetworkReply* reply) {
         status = tr("Время загрузки подписки истекло.");
     else if (code == 407 || reply->error() == QNetworkReply::ProxyAuthenticationRequiredError)
         status = tr("HTTP-прокси требует действительные данные входа.");
+    else if (reply->error() == QNetworkReply::InsecureRedirectError)
+        status = tr("Сервер подписки перенаправил запрос на другой адрес.");
     else if (reply->error() == QNetworkReply::SslHandshakeFailedError)
         status = tr("Не удалось установить доверенное HTTPS-соединение с сервером подписки.");
     else if (code >= 300)

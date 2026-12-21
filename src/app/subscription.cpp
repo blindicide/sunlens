@@ -1,15 +1,39 @@
 #include "subscription.hpp"
 #include "proxy.hpp"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QMap>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QSysInfo>
 #include <QUrlQuery>
+#include <QUuid>
 
 using namespace Qt::StringLiterals;
 
 namespace sunlens {
 namespace {
+
+QByteArray subscriptionHwid() {
+    // Send an app-scoped UUID, never the operating system's machine ID itself.
+    const auto machineId = QSysInfo::machineUniqueId();
+    if (!machineId.isEmpty()) {
+        const QUuid sunlensNamespace(u"409a25b9-ed45-4263-b21f-e49c09cfd1df"_s);
+        return QUuid::createUuidV5(sunlensNamespace, machineId).toByteArray(QUuid::WithoutBraces);
+    }
+
+    QSettings settings;
+    const auto key = u"subscription/deviceId"_s;
+    auto id = QUuid(settings.value(key).toString());
+    if (id.isNull()) {
+        id = QUuid::createUuid();
+        settings.setValue(key, id.toString(QUuid::WithoutBraces));
+        settings.sync();
+    }
+    return settings.status() == QSettings::NoError ? id.toByteArray(QUuid::WithoutBraces)
+                                                   : QByteArray{};
+}
 
 SubscriptionNode parseNode(const QString& line) {
     const QUrl url(line, QUrl::StrictMode);
@@ -111,6 +135,20 @@ SubscriptionNode parseNode(const QString& line) {
 }
 
 } // namespace
+
+QNetworkRequest subscriptionRequest(const QUrl& url) {
+    QNetworkRequest request(url);
+    // Do not forward the device ID (or a subscription URL) to another origin.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::SameOriginRedirectPolicy);
+    request.setMaximumRedirectsAllowed(5);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    const auto userAgent = u"SUNLENS/%1"_s.arg(QCoreApplication::applicationVersion());
+    request.setHeader(QNetworkRequest::UserAgentHeader, userAgent);
+    request.setRawHeader("X-HWID", subscriptionHwid());
+    return request;
+}
 
 Subscription parseSubscription(QByteArray body) {
     body = body.trimmed();

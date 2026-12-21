@@ -4,14 +4,29 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QHostAddress>
+#include <QSettings>
+#include <QSysInfo>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <QUuid>
 #include <iostream>
 
 using namespace Qt::StringLiterals;
 
 namespace {
+
+bool subscriptionIdentifiesDevice() {
+    const auto url = QUrl(u"https://subscription.test/test"_s);
+    const auto first = sunlens::subscriptionRequest(url);
+    const auto second = sunlens::subscriptionRequest(url);
+    const auto hwid = first.rawHeader("X-HWID");
+    return !QUuid(QString::fromLatin1(hwid)).isNull() && hwid != QSysInfo::machineUniqueId() &&
+           hwid == second.rawHeader("X-HWID") &&
+           first.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt() ==
+               QNetworkRequest::SameOriginRedirectPolicy;
+}
 
 bool parsesSubscription() {
     const QByteArray body =
@@ -78,8 +93,16 @@ bool fetchRequiresProxy() {
 
 int main(int argc, char* argv[]) {
     const QCoreApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(u"SUNLENS-tests"_s);
+    const QTemporaryDir settingsDir;
+    if (!settingsDir.isValid())
+        return 1;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+    const bool hwid = subscriptionIdentifiesDevice();
     const bool parsing = parsesSubscription();
     const bool connect = fetchRequiresProxy();
-    std::cout << "subscription parsing=" << parsing << " upstream CONNECT=" << connect << '\n';
-    return parsing && connect ? 0 : 1;
+    std::cout << "subscription HWID=" << hwid << " parsing=" << parsing
+              << " upstream CONNECT=" << connect << '\n';
+    return hwid && parsing && connect ? 0 : 1;
 }

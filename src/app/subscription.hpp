@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QNetworkRequest>
 
 namespace sunlens {
 
@@ -16,5 +17,6 @@ struct Subscription {
 };
 
 [[nodiscard]] Subscription parseSubscription(QByteArray body);
+[[nodiscard]] QNetworkRequest subscriptionRequest(const QUrl& url);
 
 } // namespace sunlens
